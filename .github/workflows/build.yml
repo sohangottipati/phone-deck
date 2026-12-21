@@ -61,7 +61,11 @@ jobs:
       - name: Install it silently and check the app starts
         shell: pwsh
         run: |
-          Start-Process dist\PhoneDeckSetup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          # Wait for the installer itself only: -Wait would also wait for the
+          # app it launches, which keeps running.
+          $setup = Start-Process dist\PhoneDeckSetup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru
+          if (-not $setup.WaitForExit(180000)) { throw 'installer did not finish' }
+          if ($setup.ExitCode -ne 0) { throw "installer exit code $($setup.ExitCode)" }
           $exe = "$env:LOCALAPPDATA\Programs\Phone Deck\PhoneDeck.exe"
           if (-not (Test-Path $exe)) { throw "not installed at $exe" }
           (Get-Item $exe).VersionInfo | Format-List ProductName, ProductVersion, CompanyName
