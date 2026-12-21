@@ -1,13 +1,10 @@
 @echo off
-rem Builds dist\PhoneDeck.exe: a single file you can double-click (no Python needed to run it).
+rem Builds dist\PhoneDeck\ (the app) and, if Inno Setup 6 is installed, dist\PhoneDeckSetup.exe.
 cd /d "%~dp0"
-python -m pip install --upgrade pyinstaller aiohttp pynput psutil || goto :fail
-python -m PyInstaller --noconfirm --clean --onefile --windowed --name PhoneDeck --icon icon.ico ^
-  --add-data "deck_page.html;." --add-data "icon.ico;." ^
-  --hidden-import pynput.keyboard._win32 --hidden-import pynput.mouse._win32 ^
-  "Phone Deck.pyw" || goto :fail
+python -m pip install --upgrade pyinstaller -r requirements.txt || goto :fail
+python packaging\build.py || goto :fail
 echo.
-echo Done: %~dp0dist\PhoneDeck.exe
+echo Done. See the dist folder.
 pause
 exit /b 0
 :fail

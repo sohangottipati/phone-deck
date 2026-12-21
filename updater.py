@@ -2,14 +2,13 @@
 Update check for Phone Deck.
 
 When the app opens, it asks GitHub for the latest release of
-sohangottipati/phone-deck. If that release is newer than VERSION and has a
-PhoneDeck.exe attached, the window offers to update:
+sohangottipati/phone-deck. If that release is newer than VERSION and has
+PhoneDeckSetup.exe attached, the window offers to update:
 
-  1. download the new exe next to the running one (PhoneDeck.exe.new),
-     checking its size and SHA-256 against what GitHub reports
-  2. rename the running exe to PhoneDeck.exe.old (Windows allows renaming a
-     running exe, just not overwriting it) and move the new one into place
-  3. start the new exe and quit; the new one deletes PhoneDeck.exe.old
+  1. download the installer to %TEMP%, checking its size and SHA-256 against
+     what GitHub reports
+  2. run it silently and quit; the installer replaces the app folder and
+     starts the new version
 
 Running from source (Phone Deck.pyw), it only offers to open the download page.
 """
@@ -19,6 +18,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import urllib.request
 
 from phone_deck import VERSION
@@ -26,7 +26,7 @@ from phone_deck import VERSION
 REPO = "sohangottipati/phone-deck"
 LATEST_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases/latest"
-ASSET = "PhoneDeck.exe"
+ASSET = "PhoneDeckSetup.exe"
 UA = f"PhoneDeck/{VERSION} (+https://github.com/{REPO})"
 
 
@@ -77,7 +77,7 @@ def check(skip_version=None):
     if skip_version and rel["version"] == skip_version:
         return None
     if can_self_update() and not rel["asset_url"]:
-        return None  # release published but the exe isn't attached yet
+        return None  # release published but the installer isn't attached yet
     return rel
 
 
@@ -85,8 +85,12 @@ def can_self_update():
     return bool(getattr(sys, "frozen", False)) and os.name == "nt"
 
 
+def installer_path(rel):
+    return os.path.join(tempfile.gettempdir(), f"PhoneDeckSetup-{rel['version']}.exe")
+
+
 def download(rel, dest, progress=None):
-    """Download the new exe to dest and verify it. Raises on any problem."""
+    """Download the installer to dest and verify it. Raises on any problem."""
     req = urllib.request.Request(rel["asset_url"], headers={"User-Agent": UA})
     h = hashlib.sha256()
     done = 0
@@ -110,38 +114,23 @@ def download(rel, dest, progress=None):
             raise IOError("download isn't a Windows program")
 
 
-def swap_in(new_path, exe_path):
-    """Put new_path where exe_path is. The running exe is renamed out of the way first."""
-    old = exe_path + ".old"
-    if os.path.exists(old):
-        os.remove(old)
-    os.rename(exe_path, old)
-    try:
-        os.replace(new_path, exe_path)
-    except OSError:
-        os.rename(old, exe_path)  # put things back
-        raise
-
-
-def restart(exe_path):
-    """Start the new exe as a fresh process (not as a child of this PyInstaller bundle)."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("_PYI", "_MEIPASS"))}
-    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+def run_installer(path):
+    """Start the installer silently. It waits for this app to close, replaces
+    the app folder, and starts the new version (see packaging/PhoneDeck.iss)."""
     flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    subprocess.Popen([exe_path], env=env, close_fds=True, creationflags=flags,
-                     cwd=os.path.dirname(exe_path))
+    subprocess.Popen([path, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"],
+                     close_fds=True, creationflags=flags)
 
 
-def cleanup_old():
-    """After an update: remove the previous exe (it was still running during the swap)."""
-    if not getattr(sys, "frozen", False):
-        return
-    old = sys.executable + ".old"
-    for _ in range(20):
-        try:
-            if os.path.exists(old):
-                os.remove(old)
-            return
-        except OSError:  # the old process may still be exiting
-            import time
-            time.sleep(0.5)
+def cleanup_installers():
+    """Remove installers left in %TEMP% by earlier updates."""
+    tmp = tempfile.gettempdir()
+    try:
+        for name in os.listdir(tmp):
+            if name.startswith("PhoneDeckSetup-") and name.endswith(".exe"):
+                try:
+                    os.remove(os.path.join(tmp, name))
+                except OSError:
+                    pass
+    except OSError:
+        pass

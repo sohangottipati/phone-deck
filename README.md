@@ -14,23 +14,25 @@ Try the demo in your browser: [sohan.website/deck/demo](https://sohan.website/de
 
 ## Download
 
-**[Download PhoneDeck.exe](https://github.com/sohangottipati/phone-deck/releases/latest/download/PhoneDeck.exe)** (Windows 10 or 11, no Python needed). Older versions are on the [Releases](https://github.com/sohangottipati/phone-deck/releases) page.
+**[Download PhoneDeckSetup.exe](https://github.com/sohangottipati/phone-deck/releases/latest/download/PhoneDeckSetup.exe)** (Windows 10 or 11, no Python needed, no admin rights needed). Older versions are on the [Releases](https://github.com/sohangottipati/phone-deck/releases) page.
 
 ## Set up the PC
 
-1. Put `PhoneDeck.exe` in a folder it can stay in, for example `Documents\PhoneDeck`, and double-click it.
-2. **"Windows protected your PC"?** Click **More info**, then **Run anyway**. The exe isn't code-signed, so Windows SmartScreen warns about it.
+1. Run `PhoneDeckSetup.exe`. It installs Phone Deck for your user only (in `%LOCALAPPDATA%\Programs\Phone Deck`), adds it to the Start menu and opens it. Uninstall it from **Settings → Apps** like any other app.
+2. **"Windows protected your PC"?** Click **More info**, then **Run anyway**. The installer isn't code-signed yet, so SmartScreen warns about any download it hasn't seen often. See [Antivirus and SmartScreen](#antivirus-and-smartscreen).
 3. **Windows Firewall** asks once: allow it on **Private networks**. Your home Wi-Fi needs to be set to Private in Windows.
 4. The Phone Deck window shows your **PC address** and **key**. Leave it open (or minimized) while you use the deck.
 5. Optional: click **Create desktop shortcut**, and tick **Start when Windows starts** so it's always running.
 
-The exe keeps its files in `%APPDATA%\PhoneDeck`. **Open folder** in the window takes you there.
+Your buttons, key and settings live in `%APPDATA%\PhoneDeck`, apart from the app, so updates and reinstalls keep them. **Open folder** in the window takes you there.
 
 ## Updates
 
-You only download the exe once. Each time Phone Deck opens, it checks this repo's latest release. If there's a newer version, a popup shows what's new with **Update now**, **Later** and **Skip this version**. **Update now** downloads the new exe, checks it against the size and SHA-256 that GitHub reports, swaps it in and restarts. Your buttons, key and settings stay as they are. **Check for updates** at the top of the window checks on demand (and still offers a version you skipped).
+You only install once. Each time Phone Deck opens, it checks this repo's latest release. If there's a newer version, a popup shows what's new with **Update now**, **Later** and **Skip this version**. **Update now** downloads the new installer, checks it against the size and SHA-256 that GitHub reports, installs it silently and reopens Phone Deck. Your buttons, key and settings stay as they are. **Check for updates** at the top of the window checks on demand (and still offers a version you skipped).
 
 Running from source, the popup opens the download page instead.
+
+Coming from 1.1.0 or older (the single `PhoneDeck.exe`)? Install `PhoneDeckSetup.exe` once by hand; after that, updates are automatic. You can delete the old `PhoneDeck.exe`, and if you had **Start when Windows starts** on, the new app re-points it to itself.
 
 ## Set up the phone
 
@@ -106,7 +108,23 @@ The last tab on the phone shows the PC's stats. The PC only measures them while 
 - **"Port 8770 is already in use."** Phone Deck is already running, maybe minimized or started with Windows.
 - **A button flashes red.** The phone shows the error. Usually a typo in `deck.json`, like an unknown key name.
 - **No buzz.** The phone only buzzes while its screen is on and the deck is open in the browser.
-- **Antivirus flags the exe.** One-file exes made with PyInstaller sometimes trigger false positives. You can run from source instead (below).
+- **Antivirus flags it.** See below.
+
+## Antivirus and SmartScreen
+
+Phone Deck presses keys on your PC and is made with PyInstaller, two things antivirus engines watch for, so it can be mistaken for malware. The builds are set up to avoid that:
+
+- It ships as a normal installer (Inno Setup) with a regular app folder, not a one-file exe that unpacks itself into a temp folder at every launch, which is the pattern Defender flags most.
+- PyInstaller's launcher is compiled from source for every build, instead of the prebuilt one that countless other programs, malware included, share.
+- The exe carries proper version info (product name, version, publisher).
+- Every release is built by GitHub Actions from the code in this repo, and the updater checks the SHA-256 GitHub reports before installing.
+
+Two things only code signing fixes, and the false-positive report is how you clear a detection quickly:
+
+- **SmartScreen** ("Windows protected your PC") shows for any unsigned download until it builds reputation. Signing with [Azure Trusted Signing](https://learn.microsoft.com/azure/trusted-signing/) or the free [SignPath Foundation](https://signpath.org/) program for open-source projects removes it; the workflow can sign the exe and installer once a certificate is set up.
+- **If Defender still flags a release**, report it as a false positive at [Microsoft's file submission page](https://www.microsoft.com/wdsi/filesubmission) (choose *Incorrectly detected as malware*). Microsoft usually clears it within a day or two, for everyone.
+
+Or run from source (below), which has nothing to flag.
 
 ## Run from source
 
@@ -117,7 +135,7 @@ Needs [Python](https://www.python.org/downloads/) 3.10 or newer.
 
 Here, `deck.json` and `deck_key.txt` live next to the script. From a terminal, `python phone_deck.py` runs the server without the window (`--test` logs presses instead of pressing keys, `--port 8770`, `--new-key`).
 
-To build the exe yourself, double-click `build_exe.bat`; it makes `dist\PhoneDeck.exe`. To ship a new version, publish a release on GitHub (**Releases → Draft a new release**, a new tag like `v1.2.0`, **Publish**). GitHub Actions stamps that version into the app, builds the exe and attaches it. Everyone running an older version gets the update popup next time they open Phone Deck, and the download link always points to the latest release. Tags must look like `v1.2.3`.
+To build it yourself, double-click `build_exe.bat`; it makes the app in `dist\PhoneDeck\` and, if [Inno Setup 6](https://jrsoftware.org/isdl.php) is installed, `dist\PhoneDeckSetup.exe`. To ship a new version, publish a release on GitHub (**Releases → Draft a new release**, a new tag like `v1.2.0`, **Publish**). GitHub Actions stamps that version into the app, builds the installer and attaches it. Everyone running an older version gets the update popup next time they open Phone Deck, and the download link always points to the latest release. Tags must look like `v1.2.3`.
 
 ## How it works
 
@@ -144,6 +162,7 @@ To build the exe yourself, double-click `build_exe.bat`; it makes `dist\PhoneDec
 | `phone_deck.py` | the server |
 | `deck_page.html` | the phone page |
 | `deck.example.json` | the default buttons |
-| `build_exe.bat`, `icon.ico` | build the one-file exe |
+| `packaging/` | build script, installer script (`PhoneDeck.iss`), release version stamp |
+| `build_exe.bat`, `icon.ico` | build it yourself |
 
 Never commit `deck.json`, `deck_key.txt` or `settings.txt`. They're in `.gitignore`.

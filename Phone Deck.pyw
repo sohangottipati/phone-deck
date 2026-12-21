@@ -122,6 +122,7 @@ class App:
         self.build()
         root.after(100, self.poll)
         root.after(50, self.boot)
+        root.after(1500, self.refresh_startup_link)
         if "--minimized" in sys.argv:
             root.iconify()
 
@@ -283,7 +284,7 @@ class App:
     # -- updates
     def check_updates(self, manual=False):
         def work():
-            updater.cleanup_old()
+            updater.cleanup_installers()
             skip = None if manual else self.settings.get("skip_version")
             rel = updater.check(skip_version=skip)
             if rel:
@@ -343,8 +344,7 @@ class App:
         if not updater.can_self_update():  # running from source: send them to the download page
             webbrowser.open(rel["url"])
             return
-        exe = sys.executable
-        new = exe + ".new"
+        new = updater.installer_path(rel)
         self.set_status(f"Downloading v{rel['version']}... 0%", ACCENT)
         self.write(f"Downloading Phone Deck v{rel['version']}...", "dim")
 
@@ -361,12 +361,10 @@ class App:
         threading.Thread(target=work, daemon=True).start()
 
     def finish_update(self, rel, new):
-        exe = sys.executable
-        self.write("Installing the update and restarting...", "dim")
+        self.write("Installing the update; Phone Deck restarts by itself...", "dim")
         self.stop()  # free the port for the new version
         try:
-            updater.swap_in(new, exe)
-            updater.restart(exe)
+            updater.run_installer(new)
         except Exception as e:
             self.write(f"Update failed: {e}", "bad")
             if messagebox.askyesno(APP_NAME, f"Couldn't install the update ({e}).\n\n"
@@ -493,6 +491,20 @@ class App:
         if self.server:
             self.stop()
             self.start()
+
+    def refresh_startup_link(self):
+        """If "Start with Windows" is on, point it at this copy of the app
+        (it may have moved, e.g. from a downloaded exe to the installed one)."""
+        if sys.platform == "win32" and os.path.exists(startup_link()):
+            threading.Thread(target=lambda: self._quiet(make_shortcut, startup_link(), "--minimized"),
+                             daemon=True).start()
+
+    @staticmethod
+    def _quiet(fn, *args):
+        try:
+            fn(*args)
+        except Exception:
+            pass
 
     def toggle_boot(self):
         try:
