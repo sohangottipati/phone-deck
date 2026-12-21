@@ -9,7 +9,8 @@ the server itself, and it still runs on its own from a terminal:
     python phone_deck.py            --port 8770   --test   --new-key
 
 CUSTOMIZE
-  The first run creates deck.json. Edit it and save: the phones update live.
+  The first run creates deck.json. Edit it with the editor (Edit buttons in the window,
+  or http://127.0.0.1:8770/edit?k=KEY on this PC) or by hand: the phones update live.
   Each button has a label, a color, an optional icon and an action:
 
     {"type": "hotkey", "keys": "ctrl+shift+m"}           press a key combo
@@ -52,6 +53,7 @@ os.makedirs(DATA, exist_ok=True)
 CONFIG = os.path.join(DATA, "deck.json")
 KEYFILE = os.path.join(DATA, "deck_key.txt")
 PAGE_FILE = os.path.join(BUNDLE, "deck_page.html")
+EDIT_FILE = os.path.join(BUNDLE, "edit_page.html")
 DEFAULT_PORT = 8770
 # Release builds set this from the release tag (see .github/workflows/build.yml).
 VERSION = "1.1.0"
@@ -189,12 +191,64 @@ def public_deck(deck):
     return {"pages": pages}
 
 
-def read_page():
+def read_page(path=PAGE_FILE):
     try:
-        with open(PAGE_FILE, encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             return f.read()
     except OSError:
-        return "<h1>deck_page.html is missing</h1><p>Keep it in the same folder as phone_deck.py.</p>"
+        name = os.path.basename(path)
+        return f"<h1>{name} is missing</h1><p>Keep it in the same folder as phone_deck.py.</p>"
+
+
+MAX_TABS, MAX_BUTTONS = 30, 60
+
+
+def clean_deck(d):
+    """Check a deck sent by the editor and tidy it. Unknown fields are kept. Raises ValueError."""
+    if not isinstance(d, dict) or not isinstance(d.get("pages"), list):
+        raise ValueError('needs a "pages" list')
+    if not d["pages"]:
+        raise ValueError("a deck needs at least one tab")
+    if len(d["pages"]) > MAX_TABS:
+        raise ValueError(f"at most {MAX_TABS} tabs")
+    pages = []
+    for p in d["pages"]:
+        if not isinstance(p, dict) or not isinstance(p.get("buttons", []), list):
+            raise ValueError("every tab needs a name and a list of buttons")
+        if len(p.get("buttons", [])) > MAX_BUTTONS:
+            raise ValueError(f"at most {MAX_BUTTONS} buttons on a tab")
+        buttons = []
+        for b in p.get("buttons", []):
+            if not isinstance(b, dict) or not isinstance(b.get("action"), dict):
+                raise ValueError("every button needs an action")
+            b = dict(b)
+            b["label"] = str(b.get("label", "")).strip()[:60] or "?"
+            b["color"] = str(b.get("color", "#444444")).strip()[:20] or "#444444"
+            if not str(b.get("icon", "")).strip():
+                b.pop("icon", None)
+            buttons.append(b)
+        page = dict(p)
+        page["name"] = str(p.get("name", "")).strip()[:30] or "Tab"
+        page["buttons"] = buttons
+        pages.append(page)
+    out = dict(d)
+    out["pages"] = pages
+    return out
+
+
+def save_deck(deck):
+    """Write deck.json in one step, so the server never reads half a file."""
+    tmp = CONFIG + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(deck, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    os.replace(tmp, CONFIG)
+    return os.path.getmtime(CONFIG)
+
+
+def editor_rules():
+    """What the editor needs to pick icons exactly like public_deck() does."""
+    return {"icons": sorted(ICONS), "media": MEDIA_ICONS, "labelIcons": LABEL_ICONS, "typeIcons": TYPE_ICONS}
 
 
 # ---------------------------------------------------------------- actions
@@ -476,6 +530,19 @@ class DeckServer:
     def url(self):
         return f"http://{lan_ip()}:{self.port}/?k={self.key}"
 
+    @property
+    def editor_url(self):
+        return f"http://127.0.0.1:{self.port}/edit?k={self.key}"
+
+    def _editor_ok(self, request, header_only=False):
+        """The editor can change what buttons run, so only this PC may use it: the request must come
+        from this PC, name it as the host (stops DNS rebinding), and carry the key (in a header for
+        changes, which other websites can't send without asking first)."""
+        host = (request.host or "").rsplit(":", 1)[0].strip("[]").lower() if request.host else ""
+        key = request.headers.get("X-Deck-Key") or ("" if header_only else request.query.get("k"))
+        return (request.remote in ("127.0.0.1", "::1") and host in ("127.0.0.1", "localhost", "::1")
+                and key == self.key)
+
     def start(self):
         self.thread = threading.Thread(target=self._run, name="phone-deck", daemon=True)
         self.thread.start()
@@ -640,10 +707,74 @@ class DeckServer:
             n = await self._broadcast_notify(kind, title, text)
             return web.json_response({"phones": n})
 
+        async def broadcast_deck():
+            for ws in list(self.clients):
+                try:
+                    await ws.send_str(self._payload())
+                except Exception:
+                    pass
+
+        async def edit_page(request):
+            if not self._editor_ok(request):
+                return web.Response(status=403, text="Open the editor from the Phone Deck window (Edit buttons).")
+            return web.Response(text=read_page(EDIT_FILE), content_type="text/html",
+                                headers={"Cache-Control": "no-store"})
+
+        async def api_deck(request):
+            if not self._editor_ok(request, header_only=True):
+                return web.Response(status=403)
+            if request.method == "GET":
+                deck, err = load_deck()
+                try:
+                    mtime = os.path.getmtime(CONFIG)
+                except OSError:
+                    mtime = None
+                return web.json_response({"deck": deck, "error": err, "mtime": mtime, "default": DEFAULT_DECK,
+                                          "rules": editor_rules(), "test": self.test})
+            try:
+                body = await request.json()
+                deck = clean_deck(body.get("deck"))
+            except (ValueError, AttributeError) as e:
+                return web.json_response({"error": str(e) or "not valid JSON"}, status=400)
+            try:
+                current = os.path.getmtime(CONFIG)
+            except OSError:
+                current = None
+            base = body.get("base")
+            if not body.get("force") and base is not None and current is not None and abs(current - base) > 1e-6:
+                return web.json_response({"error": "deck.json was changed outside the editor", "mtime": current},
+                                         status=409)
+            try:
+                mtime = save_deck(deck)
+            except OSError as e:
+                return web.json_response({"error": f"couldn't save deck.json: {e}"}, status=500)
+            if self._reload():
+                await broadcast_deck()
+            return web.json_response({"mtime": mtime})
+
+        async def api_try(request):
+            if not self._editor_ok(request, header_only=True):
+                return web.Response(status=403)
+            try:
+                action = (await request.json()).get("action")
+                if not isinstance(action, dict):
+                    raise ValueError
+            except (ValueError, AttributeError):
+                return web.json_response({"error": "no action"}, status=400)
+            try:
+                await asyncio.get_running_loop().run_in_executor(None, self.actions.do, action)
+            except Exception as e:
+                return web.json_response({"error": str(e)})
+            return web.json_response({"ok": True, "test": self.test})
+
         app = web.Application(client_max_size=256 * 1024)
         app.router.add_get("/", index)
         app.router.add_get("/ws", ws_handler)
         app.router.add_post("/notify", notify)
+        app.router.add_get("/edit", edit_page)
+        app.router.add_get("/api/deck", api_deck)
+        app.router.add_put("/api/deck", api_deck)
+        app.router.add_post("/api/try", api_try)
         runner = web.AppRunner(app, access_log=None)
         await runner.setup()
         site = web.TCPSite(runner, "0.0.0.0", self.port)

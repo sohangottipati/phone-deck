@@ -77,7 +77,7 @@ def build_app(v):
     subprocess.check_call([
         sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--windowed",
         "--name", "PhoneDeck", "--icon", "icon.ico", "--version-file", version_file(v),
-        "--add-data", f"deck_page.html{sep}.", "--add-data", f"icon.ico{sep}.",
+        "--add-data", f"deck_page.html{sep}.", "--add-data", f"edit_page.html{sep}.", "--add-data", f"icon.ico{sep}.",
         "--hidden-import", "pynput.keyboard._win32", "--hidden-import", "pynput.mouse._win32",
         "Phone Deck.pyw",
     ])

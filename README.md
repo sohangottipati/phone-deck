@@ -47,7 +47,18 @@ Coming from 1.1.0 or older (the single `PhoneDeck.exe`)? Install `PhoneDeckSetup
 
 ## Change the buttons
 
-Click **Edit buttons** in the window. It opens `deck.json` in Notepad. Save it and the phone updates within a second. Each page has a name and a list of buttons; each button has a `label`, a `color`, an optional `icon`, and an `action`:
+Click **Edit buttons** in the window. The editor opens in your browser, with your phone's screen next to the settings:
+
+- **What you see is what the phone shows.** The preview is the real phone page at the LG-H345's screen size, in landscape or portrait.
+- **Click** a button to change its label, color, icon and what it does. For keys, click the box and press the shortcut.
+- **Drag** a button to move it, or drop it on a tab to move it to that tab.
+- **+** adds a button to the tab you're on. **Add tab** adds a tab; tabs can be renamed, dragged into a new order and deleted (a deck keeps at least one). New installs start with Main, Apps and Chat. Stats is built in and always last.
+- **Try it on this PC** runs the button's action once.
+- Everything saves on its own and reaches the phone right away. **Undo** (Ctrl+Z) takes back any change, deletes included.
+
+The editor only opens on this PC (at `127.0.0.1`, with your key), because buttons can run commands.
+
+It all lives in `deck.json`, which you can also edit by hand (**Open folder** in the window); save it and the phone updates within a second. Each tab has a name and a list of buttons; each button has a `label`, a `color`, an optional `icon`, and an `action`:
 
 ```json
 {"label": "Mute Mic", "color": "#c0392b", "icon": "mic-off", "action": {"type": "hotkey", "keys": "ctrl+shift+m"}}
@@ -164,6 +175,7 @@ To build it yourself, double-click `build_exe.bat`; it makes the app in `dist\Ph
 | `updater.py` | checks for, downloads and installs updates |
 | `phone_deck.py` | the server |
 | `deck_page.html` | the phone page |
+| `edit_page.html` | the button editor (opened by Edit buttons) |
 | `deck.example.json` | the default buttons |
 | `packaging/` | build script, installer script (`PhoneDeck.iss`), release version stamp, SignPath artifact configurations |
 | `CODE_SIGNING.md` | code signing policy and privacy statement |

@@ -617,7 +617,7 @@ class App:
         self.tabs.pack(fill="x", pady=(px(8), px(10)))
         self.preview = DeckPreview(di)
         self.preview.pack(fill="both", expand=True)
-        self.label(di, "Lights up when you press a button on the phone. Save deck.json and both update.",
+        self.label(di, "Lights up when you press a button on the phone. Edit buttons opens the editor in your browser.",
                    8, MUTED).pack(anchor="w", pady=(px(10), 0))
 
         # metrics
@@ -1113,6 +1113,11 @@ class App:
         return bool(self.server) and self.copy(self.server.key, "Key")
 
     def edit_deck(self):
+        """Open the button editor in the browser (this PC only). Without the server, fall back to Notepad."""
+        if self.server:
+            webbrowser.open(self.server.editor_url)
+            self.write("Opened the button editor in your browser.", "dim")
+            return
         pd.load_deck()  # make sure it exists
         try:
             if sys.platform == "win32":
@@ -1121,7 +1126,7 @@ class App:
                 open_path(pd.CONFIG)
         except OSError:
             open_path(pd.CONFIG)
-        self.write("Save deck.json and the phone updates by itself.", "dim")
+        self.write("The server is stopped, so deck.json opened in Notepad. Save it and the phone updates.", "dim")
 
     def new_key(self):
         if not self.server:

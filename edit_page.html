@@ -1,0 +1,650 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Edit buttons · Phone Deck</title>
+<!--
+  The button editor. phone_deck.py serves it at http://127.0.0.1:8770/edit?k=KEY, to this
+  PC only. The phone preview is the real phone page (deck_page.html?edit=1) at the
+  LG-H345's screen size, so what you see is what the phone shows. Every change saves
+  to deck.json and reaches the phone right away.
+-->
+<style>
+:root{
+  --bg:#0b0d10;--card:#151a21;--field:#0e1217;--edge:#232b35;--raised:#1f2630;--raised-hi:#2a333f;
+  --ink:#f0f3f5;--sub:#8d99a8;--muted:#5b6675;--accent:#3d8bfd;--accent-hi:#5aa2ff;--good:#30c46c;--bad:#e5484d;
+  --ease-out:cubic-bezier(.32,.72,0,1);--ease-in:cubic-bezier(.55,0,1,.45);--ease-in-out:cubic-bezier(.77,0,.175,1);
+  --dur-press:150ms;--dur-pop:200ms;--dur-move:250ms;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--ink);font:14px/1.45 "Segoe UI",system-ui,-apple-system,"Inter",sans-serif;
+  display:flex;flex-direction:column;overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none}
+:focus-visible{outline:2px solid var(--accent-hi);outline-offset:2px}
+
+/* buttons */
+.btn{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 13px;border-radius:9px;background:var(--raised);
+  font-weight:600;font-size:13px;white-space:nowrap;transition:background-color var(--dur-press) ease,transform var(--dur-press) var(--ease-out)}
+.btn:active:not(:disabled){transform:scale(.96)}
+.btn:disabled{color:var(--muted);cursor:default}
+.btn.primary{background:var(--accent);color:#fff}
+.btn.quiet{background:none;color:var(--sub)}
+.btn.danger{color:#ff8a8d}
+@media (hover:hover) and (pointer:fine){
+  .btn:hover:not(:disabled){background:var(--raised-hi)}
+  .btn.primary:hover:not(:disabled){background:var(--accent-hi)}
+  .btn.quiet:hover:not(:disabled){background:var(--raised);color:var(--ink)}
+}
+.btn svg{width:16px;height:16px}
+
+/* header */
+header{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--edge)}
+.logo{width:36px;height:36px;border-radius:10px;background:var(--card);border:1px solid var(--edge);display:grid;
+  grid-template-columns:repeat(3,7px);gap:2px;place-content:center}
+.logo i{width:7px;height:7px;border-radius:2px}
+.title b{display:block;font-size:16px}
+.title span{display:block;font-size:12px;color:var(--sub)}
+.spacer{flex:1}
+#status{font-size:12px;color:var(--sub);min-width:130px;text-align:right}
+#status.bad{color:#ff8a8d}
+.seg{display:inline-flex;background:var(--field);border:1px solid var(--edge);border-radius:10px;padding:3px}
+.seg button{height:28px;padding:0 11px;border-radius:7px;font-size:12px;font-weight:600;color:var(--sub);transition:background-color var(--dur-press) ease,color var(--dur-press) ease}
+.seg button.on{background:var(--raised-hi);color:var(--ink)}
+
+/* layout */
+main{flex:1;display:grid;grid-template-columns:1fr 380px;min-height:0}
+#stage{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;min-width:0;
+  background:radial-gradient(circle at 50% 35%,#141b26 0%,var(--bg) 65%)}
+#device{position:relative;padding:16px;border-radius:30px;background:#050608;
+  box-shadow:0 0 0 1px #20262f,0 30px 60px rgba(0,0,0,.55),inset 0 0 0 1px #11151b;transition:width var(--dur-move) var(--ease-in-out),height var(--dur-move) var(--ease-in-out)}
+#screen{position:relative;overflow:hidden;border-radius:6px;background:#000}
+#phone{position:absolute;left:0;top:0;border:0;transform-origin:0 0;display:block}
+#fab{position:absolute;right:-22px;bottom:-22px;width:56px;height:56px;border-radius:50%;background:var(--accent);color:#fff;
+  box-shadow:0 10px 24px rgba(61,139,253,.45),inset 0 1px 0 rgba(255,255,255,.3);display:grid;place-items:center;
+  transition:background-color var(--dur-press) ease,transform var(--dur-press) var(--ease-out)}
+#fab:active{transform:scale(.94)}
+@media (hover:hover) and (pointer:fine){#fab:hover{background:var(--accent-hi)}}
+#fab svg{width:26px;height:26px}
+.hint{margin-top:30px;color:var(--sub);font-size:13px;text-align:center}
+.hint b{color:#cfd6de;font-weight:600}
+
+/* panel */
+aside{border-left:1px solid var(--edge);overflow-y:auto;padding:18px;display:flex;flex-direction:column;gap:14px}
+.card{background:var(--card);border:1px solid var(--edge);border-radius:14px;padding:16px}
+.card h2{font-size:11px;letter-spacing:.8px;text-transform:uppercase;color:var(--sub);font-weight:700;margin-bottom:10px;
+  display:flex;align-items:center;justify-content:space-between;gap:8px}
+.card h2 .btn{text-transform:none;letter-spacing:0;font-size:12px;height:28px;padding:0 9px}
+.note{font-size:12px;color:var(--muted);margin-top:10px}
+
+/* tabs list */
+#tabList{list-style:none;display:flex;flex-direction:column;gap:6px}
+.trow{display:flex;align-items:center;gap:6px;background:var(--field);border:1px solid var(--edge);border-radius:10px;padding:4px 4px 4px 2px;
+  transition:border-color var(--dur-press) ease,background-color var(--dur-press) ease,transform var(--dur-move) var(--ease-in-out)}
+.trow.on{border-color:#2f4d7a;background:#101a28}
+.trow.dragging{opacity:.5}
+.trow.over{border-color:var(--accent)}
+.grip{width:22px;height:30px;display:grid;place-items:center;color:var(--muted);cursor:grab;flex:none}
+.grip svg{width:14px;height:14px}
+.trow input{flex:1;min-width:0;height:30px;background:none;border:0;border-radius:7px;padding:0 6px;font-weight:600}
+.trow input:focus{background:var(--raised);outline:none}
+.count{font-size:11px;color:var(--muted);min-width:44px;text-align:right}
+.icon-btn{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:var(--sub);flex:none;position:relative;
+  transition:background-color var(--dur-press) ease,color var(--dur-press) ease}
+.icon-btn::after{content:"";position:absolute;left:50%;top:50%;width:max(100%,40px);height:max(100%,40px);translate:-50% -50%}
+.icon-btn:disabled{opacity:.35;cursor:default}
+@media (hover:hover) and (pointer:fine){.icon-btn:hover:not(:disabled){background:var(--raised);color:#ff8a8d}}
+.icon-btn svg{width:15px;height:15px}
+
+/* button editor */
+.field{margin-top:14px}
+.field:first-of-type{margin-top:0}
+.field>label,.flabel{display:block;font-size:12px;font-weight:600;color:var(--sub);margin-bottom:6px}
+.input{width:100%;height:38px;background:var(--field);border:1px solid var(--edge);border-radius:9px;padding:0 11px;
+  transition:border-color var(--dur-press) ease}
+textarea.input{height:72px;padding:9px 11px;resize:vertical}
+select.input{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--sub) 50%),linear-gradient(135deg,var(--sub) 50%,transparent 50%);
+  background-position:calc(100% - 17px) 16px,calc(100% - 12px) 16px;background-size:5px 5px;background-repeat:no-repeat}
+.input:focus{outline:none;border-color:var(--accent)}
+.input.recording{border-color:var(--accent);background:#101a28}
+.help{font-size:12px;color:var(--muted);margin-top:6px}
+.help code{font:12px Consolas,monospace;color:#aab4c0;background:var(--raised);padding:1px 5px;border-radius:5px}
+.err{color:#ff8a8d}
+.swatches{display:grid;grid-template-columns:repeat(9,1fr);gap:6px}
+.sw{aspect-ratio:1;border-radius:8px;position:relative;box-shadow:inset 0 1px 0 rgba(255,255,255,.2),inset 0 -2px 0 rgba(0,0,0,.2);
+  transition:transform var(--dur-press) var(--ease-out)}
+.sw:active{transform:scale(.92)}
+.sw.on::after{content:"";position:absolute;inset:-4px;border:2px solid #fff;border-radius:11px}
+.sw.custom{display:grid;place-items:center;background:conic-gradient(#e5484d,#f5a524,#30c46c,#3d8bfd,#8e44ad,#e5484d)}
+.sw.custom input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.icons{display:grid;grid-template-columns:repeat(7,1fr);gap:5px}
+.ic{aspect-ratio:1;border-radius:9px;background:var(--field);border:1px solid var(--edge);display:grid;place-items:center;color:#cfd6de;
+  transition:border-color var(--dur-press) ease,background-color var(--dur-press) ease}
+.ic svg{width:20px;height:20px}
+.ic.on{border-color:var(--accent);background:#101a28;color:#fff}
+@media (hover:hover) and (pointer:fine){.ic:hover{border-color:#3a4554}}
+.ic.auto{font-size:11px;font-weight:700;color:var(--sub);grid-column:span 2;aspect-ratio:auto;display:flex;gap:6px;justify-content:center}
+.ic.auto.on{color:#fff}
+.ic.auto svg{width:16px;height:16px}
+.types{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;background:var(--field);border:1px solid var(--edge);border-radius:10px;padding:3px}
+.types button{height:30px;border-radius:7px;font-size:12px;font-weight:600;color:var(--sub);transition:background-color var(--dur-press) ease,color var(--dur-press) ease}
+.types button.on{background:var(--raised-hi);color:var(--ink)}
+.row{display:flex;gap:8px;align-items:center}
+.row .input{flex:1}
+.try{margin-top:16px;display:flex;align-items:center;gap:10px}
+#tryMsg{font-size:12px;color:var(--sub)}
+.empty{color:var(--sub);text-align:center;padding:26px 10px}
+.empty svg{width:36px;height:36px;color:var(--muted);margin:0 auto 10px;display:block}
+
+/* toast */
+#toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,16px);opacity:0;pointer-events:none;display:flex;align-items:center;gap:12px;
+  background:#1d242d;border:1px solid #2c3541;border-radius:12px;padding:8px 8px 8px 16px;box-shadow:0 14px 30px rgba(0,0,0,.5);
+  transition:opacity var(--dur-pop) var(--ease-out),transform var(--dur-pop) var(--ease-out)}
+#toast.show{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+#banner{display:none;background:#3a2a10;border-bottom:1px solid #6b4a14;color:#ffd99a;padding:10px 22px;gap:12px;align-items:center}
+#banner.show{display:flex}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+</style></head>
+<body>
+<header>
+  <div class="logo" aria-hidden="true"></div>
+  <div class="title"><b>Edit buttons</b><span>Changes save on their own and reach your phone right away.</span></div>
+  <div class="spacer"></div>
+  <button class="btn quiet" id="undo" title="Undo (Ctrl+Z)" disabled>Undo</button>
+  <button class="btn quiet" id="redo" title="Redo (Ctrl+Y)" disabled>Redo</button>
+  <div class="seg" id="orient" role="group" aria-label="Phone orientation">
+    <button data-o="landscape">Landscape</button><button data-o="portrait">Portrait</button>
+  </div>
+  <div id="status" aria-live="polite"></div>
+</header>
+<div id="banner"><span id="bannerText"></span><div class="spacer"></div><button class="btn" id="bannerReload">Load deck.json</button><button class="btn quiet" id="bannerKeep">Keep my changes</button></div>
+<main>
+  <section id="stage">
+    <div id="device">
+      <div id="screen"><iframe id="phone" title="Phone preview"></iframe></div>
+      <button id="fab" title="Add a button to this tab" aria-label="Add a button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+    </div>
+    <p class="hint"><b>Click</b> a button to edit it · <b>Drag</b> to move it · Drop it on a <b>tab</b> to move it there</p>
+  </section>
+  <aside>
+    <div class="card">
+      <h2>Tabs <button class="btn" id="addTab">+ Add tab</button></h2>
+      <ul id="tabList"></ul>
+      <p class="note">Drag to reorder. Stats is built in and always comes last.</p>
+    </div>
+    <div class="card" id="btnCard"></div>
+  </aside>
+</main>
+<div id="toast" role="status"><span id="toastText"></span><button class="btn" id="toastUndo">Undo</button></div>
+
+<script>
+'use strict';
+const KEY = new URLSearchParams(location.search).get('k') || '';
+const SIZE = { landscape: [533, 320], portrait: [320, 533] };  // LG-H345 screen in CSS pixels (480x800 at 1.5x)
+const COLORS = ['#c0392b', '#e67e22', '#f1c40f', '#27ae60', '#16a085', '#2980b9', '#5865f2', '#8e44ad', '#4b5563',
+                '#e62117', '#d97757', '#1db954', '#34495e', '#2c3e50', '#7f1d1d', '#be185d', '#0e7490', '#111827'];
+const MEDIA = [['play_pause', 'Play / Pause'], ['next', 'Next track'], ['prev', 'Previous track'],
+               ['vol_up', 'Volume up'], ['vol_down', 'Volume down'], ['mute', 'Mute']];
+const TYPES = [['hotkey', 'Keys'], ['media', 'Media'], ['open', 'Open'], ['run', 'Run'], ['text', 'Type']];
+const SAVE_DELAY = 400;
+
+let deck = null, rules = null, icons = {}, mtime = null;
+let page = 0, sel = -1;              // selected button on the current page, -1 for none
+let past = [], future = [], editing = null;
+let saveTimer = null, saving = false, dirty = false, conflict = false;
+let orient = localStorage.getItem('deckEditOrient') || 'landscape';
+let frameReady = false;
+let typeKeys = false;             // type key names instead of recording them
+
+const $ = (id) => document.getElementById(id);
+const el = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') e.className = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const k of kids.flat()) if (k != null) e.append(k.nodeType ? k : document.createTextNode(k));
+  return e;
+};
+const svg = (d, w = 2) => {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor');
+  s.setAttribute('stroke-width', w); s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round');
+  const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('d', d); s.append(p);
+  return s;
+};
+const ICON_UI = {
+  grip: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01',
+  trash: 'M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14',
+  copy: 'M11 9h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2zM5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1',
+  pointer: 'M5 3l14 9-6 1.5L9.5 20z',
+};
+
+// ------------------------------------------------------------------ api
+async function api(method, path, body) {
+  const r = await fetch(path, {
+    method, headers: { 'X-Deck-Key': KEY, 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  let data = {};
+  try { data = await r.json(); } catch (e) {}
+  return { status: r.status, data };
+}
+
+// ------------------------------------------------------------------ icons, same rules as phone_deck.pick_icon
+function pickIcon(b) {
+  const icon = String(b.icon || '').trim().toLowerCase();
+  if (rules.icons.includes(icon)) return icon;
+  const a = b.action && typeof b.action === 'object' ? b.action : {};
+  if (a.type === 'media' && rules.media[a.key]) return rules.media[a.key];
+  const hay = (String(b.label || '') + ' ' + String(a.target || '') + ' ' + String(a.cmd || '')).toLowerCase();
+  for (const [word, name] of rules.labelIcons) if (hay.includes(word)) return name;
+  if (a.type === 'open') return /^https?:\/\//.test(String(a.target || '')) ? 'globe' : 'folder';
+  return rules.typeIcons[a.type] || 'bolt';
+}
+function publicDeck() {
+  return { pages: deck.pages.map((p) => ({
+    name: String(p.name || 'Page'),
+    buttons: (p.buttons || []).map((b) => ({ label: String(b.label || '?'), color: String(b.color || '#444'), icon: pickIcon(b) })),
+  })) };
+}
+
+// ------------------------------------------------------------------ history + saving
+function snapshot() { return JSON.stringify({ deck, page, sel }); }
+function restore(s) { const o = JSON.parse(s); deck = o.deck; page = o.page; sel = o.sel; }
+// Call before a change. Typing in one field counts as one change.
+function remember(fieldKey) {
+  if (fieldKey && editing === fieldKey) return;
+  editing = fieldKey || null;
+  past.push(snapshot());
+  if (past.length > 200) past.shift();
+  future = [];
+}
+function changed(opts = {}) {
+  dirty = true;
+  scheduleSave();
+  syncPhone();
+  if (opts.tabs !== false) renderTabs();
+  if (opts.panel !== false) renderPanel();
+  updateUndo();
+}
+function undo() {
+  if (!past.length) return;
+  future.push(snapshot()); restore(past.pop()); editing = null;
+  dirty = true; scheduleSave(); syncPhone(); renderTabs(); renderPanel(); updateUndo();
+}
+function redo() {
+  if (!future.length) return;
+  past.push(snapshot()); restore(future.pop()); editing = null;
+  dirty = true; scheduleSave(); syncPhone(); renderTabs(); renderPanel(); updateUndo();
+}
+function updateUndo() { $('undo').disabled = !past.length; $('redo').disabled = !future.length; }
+
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(save, SAVE_DELAY);
+}
+let slowTimer = null;
+function setStatus(text, bad) { $('status').textContent = text; $('status').className = bad ? 'bad' : ''; }
+async function save(force) {
+  if (conflict && !force) return;
+  if (saving) { scheduleSave(); return; }
+  saving = true; dirty = false;
+  slowTimer = setTimeout(() => setStatus('Saving…'), 300);   // only say it when it's slow
+  let r;
+  try { r = await api('PUT', '/api/deck', { deck, base: mtime, force: !!force }); }
+  catch (e) { r = { status: 0, data: { error: 'Phone Deck isn\'t running' } }; }
+  clearTimeout(slowTimer);
+  saving = false;
+  if (r.status === 200) {
+    mtime = r.data.mtime; conflict = false; $('banner').classList.remove('show');
+    setStatus(dirty ? '' : 'All changes saved');
+  } else if (r.status === 409) {
+    conflict = true; dirty = true;
+    $('bannerText').textContent = 'deck.json was changed outside the editor. Load it (your unsaved edits here are lost), or keep your changes and overwrite it.';
+    $('banner').classList.add('show');
+    setStatus('Not saved', true);
+  } else {
+    dirty = true;
+    setStatus('Couldn\'t save: ' + (r.data.error || 'error ' + r.status), true);
+  }
+}
+window.addEventListener('beforeunload', (e) => { if (dirty || saving) { save(); e.preventDefault(); e.returnValue = ''; } });
+
+// ------------------------------------------------------------------ phone preview
+function syncPhone() {
+  if (!frameReady) return;
+  $('phone').contentWindow.postMessage({ type: 'edit-sync', deck: publicDeck(), page, sel: sel >= 0 ? [page, sel] : null }, location.origin);
+}
+function layoutDevice() {
+  const [w, h] = SIZE[orient];
+  const stage = $('stage').getBoundingClientRect();
+  const bezel = 32, room = 110;
+  const s = Math.max(0.5, Math.min((stage.width - 60 - bezel) / w, (stage.height - room - bezel) / h, 1.8));
+  const f = $('phone');
+  f.style.width = w + 'px'; f.style.height = h + 'px'; f.style.transform = `scale(${s})`;
+  $('screen').style.width = Math.round(w * s) + 'px'; $('screen').style.height = Math.round(h * s) + 'px';
+  for (const b of $('orient').children) b.classList.toggle('on', b.dataset.o === orient);
+}
+window.addEventListener('message', (ev) => {
+  if (ev.origin !== location.origin || ev.source !== $('phone').contentWindow) return;
+  const d = ev.data || {};
+  if (d.type === 'edit-ready') { icons = d.icons || {}; frameReady = true; syncPhone(); renderPanel(); }
+  else if (d.type === 'edit-select') { sel = d.index; renderPanel(); syncPhone(); }
+  else if (d.type === 'edit-page') { page = d.page; sel = -1; renderTabs(); renderPanel(); syncPhone(); }
+  else if (d.type === 'edit-move') {
+    remember();
+    const list = deck.pages[d.page].buttons;
+    const [b] = list.splice(d.from, 1); list.splice(d.to, 0, b);
+    sel = d.to; changed();
+  } else if (d.type === 'edit-move-tab') {
+    remember();
+    const [b] = deck.pages[d.page].buttons.splice(d.index, 1);
+    deck.pages[d.toPage].buttons.push(b);
+    page = d.toPage; sel = deck.pages[d.toPage].buttons.length - 1;
+    toast(`Moved “${b.label}” to ${deck.pages[d.toPage].name}`);
+    changed();
+  }
+});
+
+// ------------------------------------------------------------------ tabs
+function renderTabs() {
+  const list = $('tabList'); list.textContent = '';
+  deck.pages.forEach((p, i) => {
+    const name = el('input', { value: p.name, maxlength: 30, 'aria-label': 'Tab name',
+      onfocus: () => { if (page !== i) { page = i; sel = -1; syncPhone(); renderPanel(); markTabs(); } },
+      oninput: (e) => { remember('tab' + i); p.name = e.target.value; changed({ tabs: false, panel: false }); },
+      onblur: (e) => { editing = null; if (!e.target.value.trim()) { p.name = 'Tab'; e.target.value = 'Tab'; changed({ tabs: false, panel: false }); } },
+      onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); } });
+    const n = (p.buttons || []).length;
+    const del = el('button', { class: 'icon-btn', title: deck.pages.length > 1 ? `Delete ${p.name}` : 'A deck needs at least one tab',
+      'aria-label': `Delete tab ${p.name}`, disabled: deck.pages.length < 2, onclick: () => deleteTab(i) }, svg(ICON_UI.trash));
+    const row = el('li', { class: 'trow' + (i === page ? ' on' : ''), 'data-i': i },
+      el('span', { class: 'grip', title: 'Drag to reorder', draggable: 'true' }, svg(ICON_UI.grip, 3)),
+      name, el('span', { class: 'count' }, n === 1 ? '1 button' : `${n} buttons`), del);
+    row.addEventListener('mousedown', (e) => {
+      if (e.target.closest('button')) return;
+      if (page !== i) { page = i; sel = -1; syncPhone(); renderPanel(); markTabs(); }
+    });
+    // reorder by dragging the grip
+    const grip = row.querySelector('.grip');
+    grip.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/plain', String(i)); e.dataTransfer.effectAllowed = 'move'; row.classList.add('dragging'); });
+    grip.addEventListener('dragend', () => row.classList.remove('dragging'));
+    row.addEventListener('dragover', (e) => { e.preventDefault(); row.classList.add('over'); });
+    row.addEventListener('dragleave', () => row.classList.remove('over'));
+    row.addEventListener('drop', (e) => {
+      e.preventDefault(); row.classList.remove('over');
+      const from = parseInt(e.dataTransfer.getData('text/plain'), 10);
+      if (isNaN(from) || from === i) return;
+      remember();
+      const current = deck.pages[page];
+      const [p2] = deck.pages.splice(from, 1); deck.pages.splice(i, 0, p2);
+      page = deck.pages.indexOf(current);
+      changed();
+    });
+    list.append(row);
+  });
+}
+function markTabs() { [...$('tabList').children].forEach((r, i) => r.classList.toggle('on', i === page)); }
+function addTab() {
+  remember();
+  let n = 1, name = 'New tab';
+  while (deck.pages.some((p) => p.name === name)) name = `New tab ${++n}`;
+  deck.pages.push({ name, buttons: [] });
+  page = deck.pages.length - 1; sel = -1;
+  changed();
+  const inputs = $('tabList').querySelectorAll('input');
+  const last = inputs[inputs.length - 1]; last.focus(); last.select();
+}
+function deleteTab(i) {
+  if (deck.pages.length < 2) return;
+  remember();
+  const [p] = deck.pages.splice(i, 1);
+  if (page >= deck.pages.length || page === i) page = Math.max(0, Math.min(i, deck.pages.length - 1));
+  else if (page > i) page--;
+  sel = -1;
+  const n = p.buttons.length;
+  toast(`Deleted the ${p.name} tab` + (n ? ` and its ${n} button${n === 1 ? '' : 's'}` : ''), true);
+  changed();
+}
+
+// ------------------------------------------------------------------ buttons
+function current() { const p = deck.pages[page]; return p && sel >= 0 ? p.buttons[sel] : null; }
+function addButton() {
+  remember();
+  const p = deck.pages[page];
+  const used = new Set(p.buttons.map((b) => b.color));
+  const color = COLORS.find((c) => !used.has(c)) || COLORS[p.buttons.length % COLORS.length];
+  p.buttons.push({ label: 'New button', color, action: { type: 'hotkey', keys: '' } });
+  sel = p.buttons.length - 1;
+  changed();
+  const lbl = $('f-label'); if (lbl) { lbl.focus(); lbl.select(); }
+}
+function deleteButton() {
+  const b = current(); if (!b) return;
+  remember();
+  deck.pages[page].buttons.splice(sel, 1);
+  sel = -1;
+  toast(`Deleted “${b.label}”`, true);
+  changed();
+}
+function duplicateButton() {
+  const b = current(); if (!b) return;
+  remember();
+  const copy = JSON.parse(JSON.stringify(b));
+  copy.label = b.label + ' copy';
+  deck.pages[page].buttons.splice(sel + 1, 0, copy);
+  sel += 1;
+  changed();
+}
+function setField(key, mutate, opts) {
+  remember(key);
+  mutate(current());
+  changed(Object.assign({ panel: false }, opts));
+}
+
+// key names phone_deck.py understands
+const KEYMAP = { Control: 'ctrl', Shift: 'shift', Alt: 'alt', Meta: 'win', OS: 'win', Escape: 'esc', Tab: 'tab', Enter: 'enter',
+  ' ': 'space', Backspace: 'backspace', Delete: 'delete', Home: 'home', End: 'end', PageUp: 'page_up', PageDown: 'page_down',
+  ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', PrintScreen: 'print_screen', CapsLock: 'caps_lock' };
+const CODEMAP = { Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\', Semicolon: ';', Quote: "'",
+  Comma: ',', Period: '.', Slash: '/', Backquote: '`' };
+function keyName(e) {
+  if (/^Key[A-Z]$/.test(e.code)) return e.code.slice(3).toLowerCase();
+  if (/^Digit\d$/.test(e.code)) return e.code.slice(5);
+  if (/^F\d{1,2}$/.test(e.key)) return e.key.toLowerCase();
+  if (CODEMAP[e.code]) return CODEMAP[e.code];
+  if (KEYMAP[e.key]) return KEYMAP[e.key];
+  return e.key.length === 1 ? e.key.toLowerCase() : null;
+}
+function combo(e) {
+  const mods = [];
+  if (e.ctrlKey) mods.push('ctrl'); if (e.shiftKey) mods.push('shift'); if (e.altKey) mods.push('alt'); if (e.metaKey) mods.push('win');
+  const k = keyName(e);
+  if (k && !['ctrl', 'shift', 'alt', 'win'].includes(k)) mods.push(k);
+  return { text: mods.join('+'), done: !!k && !['ctrl', 'shift', 'alt', 'win'].includes(k) };
+}
+
+function renderPanel() {
+  const card = $('btnCard'); card.textContent = '';
+  const b = current();
+  if (!b) {
+    const p = deck.pages[page];
+    card.append(el('h2', {}, 'Button'),
+      el('div', { class: 'empty' }, svg(ICON_UI.pointer, 1.6),
+        p && p.buttons.length ? 'Click a button on the phone to edit it.' : `The ${p ? p.name : ''} tab is empty.`,
+        el('div', { style: 'margin-top:14px' }, el('button', { class: 'btn primary', onclick: addButton }, '+ Add a button'))));
+    return;
+  }
+  const a = b.action || (b.action = { type: 'hotkey', keys: '' });
+  card.append(el('h2', {}, 'Button',
+    el('span', { class: 'row' },
+      el('button', { class: 'btn', title: 'Duplicate (Ctrl+D)', onclick: duplicateButton }, svg(ICON_UI.copy), 'Duplicate'),
+      el('button', { class: 'btn danger', title: 'Delete (Del)', onclick: deleteButton }, svg(ICON_UI.trash), 'Delete'))));
+
+  // label
+  card.append(el('div', { class: 'field' }, el('label', { for: 'f-label' }, 'Label'),
+    el('input', { class: 'input', id: 'f-label', value: b.label, maxlength: 60,
+      oninput: (e) => setField('label', (x) => { x.label = e.target.value; }),
+      onblur: (e) => { editing = null; if (!e.target.value.trim()) setField('label-fix', (x) => { x.label = '?'; }, { panel: true }); } })));
+
+  // color
+  const swatches = el('div', { class: 'swatches' });
+  const pickColor = (c) => setField(null, (x) => { x.color = c; }, { panel: true });
+  for (const c of COLORS) swatches.append(el('button', { class: 'sw' + (b.color.toLowerCase() === c ? ' on' : ''), style: `background:${c}`,
+    title: c, 'aria-label': `Color ${c}`, onclick: () => pickColor(c) }));
+  const isCustom = !COLORS.includes(String(b.color).toLowerCase());
+  swatches.append(el('label', { class: 'sw custom' + (isCustom ? ' on' : ''), title: 'Any color' },
+    el('input', { type: 'color', value: /^#[0-9a-f]{6}$/i.test(b.color) ? b.color : '#444444',
+      oninput: (e) => setField('color', (x) => { x.color = e.target.value; }),
+      onchange: () => { editing = null; renderPanel(); } })));
+  card.append(el('div', { class: 'field' }, el('span', { class: 'flabel' }, 'Color'), swatches));
+
+  // icon
+  const auto = pickIcon(Object.assign({}, b, { icon: '' }));
+  const grid = el('div', { class: 'icons' });
+  const setIcon = (name) => setField(null, (x) => { if (name) x.icon = name; else delete x.icon; }, { panel: true });
+  grid.append(el('button', { class: 'ic auto' + (!b.icon ? ' on' : ''), title: 'Picked from the label and action', onclick: () => setIcon('') },
+    icons[auto] ? svg(icons[auto]) : null, 'Auto'));
+  for (const name of rules.icons) {
+    if (!icons[name]) continue;
+    grid.append(el('button', { class: 'ic' + (b.icon === name ? ' on' : ''), title: name, 'aria-label': `Icon ${name}`, onclick: () => setIcon(name) }, svg(icons[name])));
+  }
+  card.append(el('div', { class: 'field' }, el('span', { class: 'flabel' }, 'Icon'), grid));
+
+  // action
+  const types = el('div', { class: 'types', role: 'group', 'aria-label': 'What it does' });
+  for (const [t, name] of TYPES) types.append(el('button', { class: a.type === t ? 'on' : '', onclick: () => {
+    if (a.type === t) return;
+    setField(null, (x) => { x.action = defaultAction(t); }, { panel: true });
+  } }, name));
+  card.append(el('div', { class: 'field' }, el('span', { class: 'flabel' }, 'What it does'), types));
+  card.append(actionFields(a));
+
+  // try it
+  const msg = el('span', { id: 'tryMsg' });
+  card.append(el('div', { class: 'try' }, el('button', { class: 'btn', onclick: () => tryIt(b.action, msg) }, 'Try it on this PC'), msg));
+}
+function defaultAction(t) {
+  return { hotkey: { type: 'hotkey', keys: '' }, media: { type: 'media', key: 'play_pause' }, open: { type: 'open', target: '' },
+           run: { type: 'run', cmd: '' }, text: { type: 'text', text: '' } }[t];
+}
+function actionFields(a) {
+  const box = el('div', { class: 'field' });
+  const upd = (k, opts) => (e) => setField('act-' + k, (x) => { x.action[k] = e.target.value; }, opts);
+  if (a.type === 'hotkey') {
+    if (typeKeys) {
+      box.append(el('label', { for: 'f-keys' }, 'Keys'),
+        el('input', { class: 'input', id: 'f-keys', value: a.keys || '', placeholder: 'ctrl+shift+m', spellcheck: 'false', oninput: upd('keys'), onblur: () => { editing = null; } }),
+        el('div', { class: 'help' }, 'Key names joined with +, like ', el('code', {}, 'win+shift+s'), '. ',
+          el('button', { class: 'btn quiet', style: 'height:24px;padding:0 6px', onclick: () => { typeKeys = false; renderPanel(); } }, 'Record keys instead')));
+      return box;
+    }
+    const input = el('input', { class: 'input', id: 'f-keys', value: a.keys || '', placeholder: 'Click here, then press the keys', spellcheck: 'false',
+      oninput: upd('keys'),
+      onfocus: (e) => e.target.classList.add('recording'),
+      onblur: (e) => { e.target.classList.remove('recording'); editing = null; },
+      onkeydown: (e) => {
+        if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) return;   // keep Tab for moving focus
+        e.preventDefault();
+        const c = combo(e);
+        if (!c.text) return;
+        e.target.value = c.text;
+        setField('act-keys', (x) => { x.action.keys = c.text; });
+        if (c.done) { e.target.blur(); renderPanel(); }
+      } });
+    box.append(el('label', { for: 'f-keys' }, 'Keys'), input,
+      el('div', { class: 'help' + (a.keys ? '' : ' err') }, a.keys ? 'Click the box and press new keys to change them. ' : 'Click the box and press the keys, like Ctrl+Shift+M. ',
+        el('button', { class: 'btn quiet', style: 'height:24px;padding:0 6px', onclick: () => { typeKeys = true; renderPanel(); } }, 'Type them instead')),
+      el('div', { class: 'help' }, 'Shortcuts with the Windows key often open before the box sees them: type those, like ', el('code', {}, 'win+shift+s'), '.'));
+  } else if (a.type === 'media') {
+    const s = el('select', { class: 'input', id: 'f-media', onchange: upd('key', { panel: true }) },
+      MEDIA.map(([k, n]) => el('option', { value: k, selected: a.key === k }, n)));
+    box.append(el('label', { for: 'f-media' }, 'Media key'), s);
+  } else if (a.type === 'open') {
+    box.append(el('label', { for: 'f-open' }, 'Website, file, folder or app'),
+      el('input', { class: 'input', id: 'f-open', value: a.target || '', placeholder: 'https://youtube.com', spellcheck: 'false', oninput: upd('target'), onblur: () => { editing = null; } }),
+      el('div', { class: 'help' }, 'Like ', el('code', {}, 'https://youtube.com'), ', ', el('code', {}, '~/Downloads'), ' or ', el('code', {}, 'spotify:'), '.'));
+  } else if (a.type === 'run') {
+    box.append(el('label', { for: 'f-run' }, 'Command'),
+      el('input', { class: 'input', id: 'f-run', value: a.cmd || '', placeholder: 'calc', spellcheck: 'false', oninput: upd('cmd'), onblur: () => { editing = null; } }),
+      el('div', { class: 'help' }, 'Runs without a window, like ', el('code', {}, 'calc'), ' or ', el('code', {}, 'shutdown /s /t 60'), '.'));
+  } else if (a.type === 'text') {
+    box.append(el('label', { for: 'f-text' }, 'Text to type'),
+      el('textarea', { class: 'input', id: 'f-text', placeholder: 'gg wp', oninput: upd('text'), onblur: () => { editing = null; } }, a.text || ''));
+  } else {
+    box.append(el('div', { class: 'help' }, `This button does a “${a.type}” action with several steps. Change it in deck.json (Open folder in the Phone Deck window), or pick a type above to replace it.`));
+  }
+  return box;
+}
+async function tryIt(action, msg) {
+  msg.className = ''; msg.textContent = '';
+  const slow = setTimeout(() => { msg.textContent = 'Running…'; }, 300);
+  let r;
+  try { r = await api('POST', '/api/try', { action }); } catch (e) { r = { status: 0, data: { error: 'Phone Deck isn\'t running' } }; }
+  clearTimeout(slow);
+  if (r.data.ok) { msg.textContent = r.data.test ? 'Test mode is on, so nothing was pressed.' : 'Done ✓'; }
+  else { msg.className = 'err'; msg.textContent = r.data.error || 'Didn\'t work'; }
+}
+
+// ------------------------------------------------------------------ toast with undo
+let toastTimer = null;
+function toast(text, withUndo) {
+  $('toastText').textContent = text;
+  $('toastUndo').style.display = withUndo ? '' : 'none';
+  $('toast').classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $('toast').classList.remove('show'), withUndo ? 6000 : 2500);
+}
+$('toastUndo').addEventListener('click', () => { undo(); $('toast').classList.remove('show'); });
+
+// ------------------------------------------------------------------ keys
+document.addEventListener('keydown', (e) => {
+  const typing = e.target.closest('input, textarea, select');
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+  else if (mod && e.key.toLowerCase() === 'y' && !typing) { e.preventDefault(); redo(); }
+  else if (mod && e.key.toLowerCase() === 'd' && !typing && current()) { e.preventDefault(); duplicateButton(); }
+  else if ((e.key === 'Delete' || e.key === 'Backspace') && !typing && current()) { e.preventDefault(); deleteButton(); }
+  else if (e.key === 'Escape' && !typing && sel >= 0) { sel = -1; renderPanel(); syncPhone(); }
+});
+
+// ------------------------------------------------------------------ boot
+async function load() {
+  let r;
+  try { r = await api('GET', '/api/deck'); } catch (e) { r = { status: 0, data: {} }; }
+  if (r.status !== 200) {
+    document.body.innerHTML = '<p style="padding:40px;color:#8d99a8">Open the editor from the Phone Deck window: click <b style="color:#fff">Edit buttons</b>.</p>';
+    return;
+  }
+  rules = r.data.rules; mtime = r.data.mtime;
+  if (r.data.deck) deck = r.data.deck;
+  else {
+    deck = JSON.parse(JSON.stringify(r.data.default));
+    $('bannerText').textContent = (r.data.error || 'deck.json couldn\'t be read') + '. You\'re editing the default buttons; they replace deck.json when you change something.';
+    $('bannerReload').style.display = 'none'; $('bannerKeep').style.display = 'none';
+    $('banner').classList.add('show');
+    mtime = null;
+  }
+  if (!deck.pages.length) deck.pages.push({ name: 'Main', buttons: [] });
+  setStatus(r.data.test ? 'Test mode is on in Phone Deck' : 'All changes saved');
+  const logo = document.querySelector('.logo');
+  for (const c of ['#3d8bfd', '#30c46c', '#8e44ad', '#f5a524', '#3d8bfd', '#e5484d', '#30c46c', '#8e44ad', '#3d8bfd']) logo.append(el('i', { style: `background:${c}` }));
+  renderTabs(); renderPanel(); layoutDevice();
+  $('phone').src = '/?edit=1&k=' + encodeURIComponent(KEY);
+}
+$('fab').addEventListener('click', addButton);
+$('addTab').addEventListener('click', addTab);
+$('undo').addEventListener('click', undo);
+$('redo').addEventListener('click', redo);
+$('orient').addEventListener('click', (e) => {
+  const o = e.target.dataset && e.target.dataset.o; if (!o || o === orient) return;
+  orient = o; localStorage.setItem('deckEditOrient', o); layoutDevice();
+});
+$('bannerReload').addEventListener('click', () => location.reload());
+$('bannerKeep').addEventListener('click', () => { conflict = false; $('banner').classList.remove('show'); save(true); });
+new ResizeObserver(layoutDevice).observe($('stage'));
+load();
+</script>
+</body></html>

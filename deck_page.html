@@ -10,6 +10,9 @@
   stock browser on an LG-H345 (Android 5.1.1) runs it. Layout is computed in JS
   with absolute positioning, so the buttons always fill the whole screen.
   ?demo=1 runs it inside the website demo: no WebSocket, presses go to the parent page.
+  ?edit=1 runs it inside the PC editor (edit_page.html): click selects a button, drag
+  reorders it or drops it on another tab. Same layout code, so the editor shows exactly
+  what the phone will.
 -->
 <style>
 *{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:rgba(0,0,0,0);-webkit-touch-callout:none}
@@ -111,9 +114,25 @@ body.narrow #clock{padding:0 4px}
 @-webkit-keyframes glow{0%{opacity:.55}100%{opacity:0}}
 @keyframes glow{0%{opacity:.55}100%{opacity:0}}
 #toast.show{-webkit-transform:translate(-50%,0);transform:translate(-50%,0)}
+
+/* ---------- edit mode (PC editor only, so modern CSS is fine) ---------- */
+body.edit .face{cursor:grab}
+body.edit .cell{transition:left .22s cubic-bezier(.77,0,.175,1),top .22s cubic-bezier(.77,0,.175,1),width .22s cubic-bezier(.77,0,.175,1),height .22s cubic-bezier(.77,0,.175,1)}
+body.edit .cell.dragging{transition:width .15s ease,height .15s ease;z-index:6;pointer-events:none}
+body.edit .cell.dragging .face{transform:scale(1.05);box-shadow:0 16px 32px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.28);cursor:grabbing}
+body.edit.dragging,body.edit.dragging *{cursor:grabbing}
+body.edit .cell.sel:after{content:"";position:absolute;left:-4px;top:-4px;right:-4px;bottom:-4px;border:2px solid #8db8ff;border-radius:21px;pointer-events:none;
+  box-shadow:0 0 0 3px rgba(61,139,253,.35)}
+body.edit .tab{cursor:pointer}
+body.edit .tab.stats{cursor:default}
+body.edit .tab.drop{background:#3d8bfd;color:#fff}
+body.edit.dragging #bar{z-index:7}
+@media (prefers-reduced-motion:reduce){body.edit .cell,body.edit .cell.dragging{transition:none}}
+#empty{position:absolute;left:20px;right:20px;top:42%;text-align:center;color:#8d99a8;font-size:14px;line-height:1.5;display:none}
 </style></head><body class="off">
 
 <div id="grid"></div>
+<div id="empty"></div>
 <div id="bar"><div id="dot"></div><div id="tabs"></div><div id="clock"></div><div id="fs"></div></div>
 <div id="toast"></div>
 <div id="pulse"></div>
@@ -130,10 +149,12 @@ body.narrow #clock{padding:0 4px}
 
 <script>
 (function () {
-  var DEMO = /[?&]demo=1/.test(location.search);
+  var EDIT = /[?&]edit=1/.test(location.search);
+  var DEMO = EDIT || /[?&]demo=1/.test(location.search);
+  var sel = null, drag = null, cells = [], slots = [];
   var key = (location.search.match(/[?&]k=([^&]+)/) || [])[1] || '';
   var deck = { pages: [] }, deckLoaded = false, onStats = false, page = 0, ws = null, started = false, toastTimer = null, layoutTimer = null;
-  try {
+  if (!EDIT) try {
     page = parseInt(localStorage.getItem('deckPage') || '0', 10) || 0;
     onStats = localStorage.getItem('deckStats') === '1';
   } catch (e) {}
@@ -233,10 +254,16 @@ body.narrow #clock{padding:0 4px}
     for (var i = 0; i <= pages.length; i++) (function (i) {
       var isStats = i === pages.length;
       var t = document.createElement('div');
-      t.className = 'tab' + ((isStats ? onStats : !onStats && i === page) ? ' on' : '');
+      t.className = 'tab' + ((isStats ? onStats : !onStats && i === page) ? ' on' : '') + (isStats ? ' stats' : '');
       t.style.lineHeight = (barH - 14) + 'px';
       t.textContent = isStats ? 'Stats' : pages[i].name;
-      function pick(e) { if (e && e.type === 'touchstart') e.preventDefault(); if (isStats) goStats(); else go(i); }
+      if (!isStats) t.setAttribute('data-page', i);
+      if (EDIT && isStats) t.title = 'Stats is built in: it shows your PC\'s temperatures and usage';
+      function pick(e) {
+        if (e && e.type === 'touchstart') e.preventDefault();
+        if (EDIT) { if (!isStats && i !== page) { go(i); post({ type: 'edit-page', page: i }); } return; }
+        if (isStats) goStats(); else go(i);
+      }
       t.addEventListener('touchstart', pick);
       t.addEventListener('mousedown', pick);
       tabs.appendChild(t);
@@ -250,24 +277,30 @@ body.narrow #clock{padding:0 4px}
     grid.style.height = (Hall - barH) + 'px';
     if (onStats) { statsSig = ''; renderStats(animate); return; }
     var p = pages[page];
+    cells = []; slots = [];
+    var empty = $('empty');
+    empty.style.display = EDIT && deckLoaded && p && !(p.buttons && p.buttons.length) ? 'block' : 'none';
+    empty.textContent = 'No buttons on this tab yet. Click + to add one.';
     if (!p || !p.buttons || !p.buttons.length) return;
     var n = p.buttons.length;
     var cols = bestCols(n, gw, gh, gap), rows = Math.ceil(n / cols);
     var ch = (gh - gap * (rows - 1)) / rows;
     var lastCount = n - cols * (rows - 1);
+    for (var k = 0; k < n; k++) {
+      var kr = Math.floor(k / cols), kc = k % cols;
+      var kIn = kr === rows - 1 ? lastCount : cols;
+      var kw = (gw - gap * (kIn - 1)) / kIn;
+      slots.push({ l: Math.round(pad + kc * (kw + gap)), t: Math.round(pad + kr * (ch + gap)), w: Math.round(kw), h: Math.round(ch) });
+    }
 
     for (var j = 0; j < n; j++) (function (j) {
       var b = p.buttons[j];
-      var r = Math.floor(j / cols), c = j % cols;
-      var inRow = r === rows - 1 ? lastCount : cols;
-      var cw = (gw - gap * (inRow - 1)) / inRow;
+      var cw = slots[j].w;
       var cell = document.createElement('div');
-      cell.className = 'cell';
-      cell.style.left = Math.round(pad + c * (cw + gap)) + 'px';
-      cell.style.top = Math.round(pad + r * (ch + gap)) + 'px';
-      cell.style.width = Math.round(cw) + 'px';
-      cell.style.height = Math.round(ch) + 'px';
+      cell.className = 'cell' + (EDIT && sel && sel[0] === page && sel[1] === j ? ' sel' : '');
+      place(cell, slots[j]);
       cell.id = 'b' + page + '_' + j;
+      cells.push(cell);
 
       var face = document.createElement('div');
       face.className = 'face';
@@ -282,6 +315,12 @@ body.narrow #clock{padding:0 4px}
       face.querySelector('.lbl').textContent = b.label;
       cell.appendChild(face);
 
+      if (EDIT) {
+        face.addEventListener('mousedown', function (e) { editDown(e, j, cell); });
+        grid.appendChild(cell);
+        addClass(cell, 'in');
+        return;
+      }
       function down(e) {
         if (e) e.preventDefault();
         addClass(face, 'down');
@@ -301,10 +340,115 @@ body.narrow #clock{padding:0 4px}
     })(j);
   }
 
+  function place(el, r) {
+    el.style.left = r.l + 'px'; el.style.top = r.t + 'px';
+    el.style.width = r.w + 'px'; el.style.height = r.h + 'px';
+  }
+
+  // ---------------------------------------------------------------- edit mode (PC editor)
+  function post(msg) { try { parent.postMessage(msg, location.origin); } catch (e) {} }
+
+  function editDown(e, j, cell) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    drag = { j: j, cell: cell, x0: e.clientX, y0: e.clientY, dx: e.clientX - slots[j].l, dy: e.clientY - slots[j].t,
+             moved: false, order: null, tab: -1 };
+  }
+  function slotAt(x, y) {
+    var best = -1, bestD = 1e9;
+    for (var k = 0; k < slots.length; k++) {
+      var r = slots[k];
+      if (x >= r.l && x <= r.l + r.w && y >= r.t && y <= r.t + r.h) return k;
+      var d = Math.pow(x - (r.l + r.w / 2), 2) + Math.pow(y - (r.t + r.h / 2), 2);
+      if (d < bestD) { bestD = d; best = k; }
+    }
+    return best;
+  }
+  function layoutOrder() {
+    for (var k = 0; k < drag.order.length; k++) {
+      var idx = drag.order[k], r = slots[k];
+      if (idx === drag.j) { drag.cell.style.width = r.w + 'px'; drag.cell.style.height = r.h + 'px'; }
+      else place(cells[idx], r);
+    }
+  }
+  function setDropTab(i) {
+    var tabs = $('tabs').children;
+    for (var k = 0; k < tabs.length; k++) {
+      if (String(i) === tabs[k].getAttribute('data-page')) addClass(tabs[k], 'drop'); else delClass(tabs[k], 'drop');
+    }
+  }
+  function editMove(e) {
+    if (!drag) return;
+    if (!drag.moved) {
+      if (Math.abs(e.clientX - drag.x0) + Math.abs(e.clientY - drag.y0) < 5) return;
+      drag.moved = true;
+      drag.order = [];
+      for (var k = 0; k < cells.length; k++) drag.order.push(k);
+      addClass(drag.cell, 'dragging'); addClass(document.body, 'dragging');
+      select(page, drag.j);
+    }
+    drag.cell.style.left = (e.clientX - drag.dx) + 'px';
+    drag.cell.style.top = (e.clientY - drag.dy) + 'px';
+    var el = document.elementFromPoint(e.clientX, e.clientY), tab = -1;
+    while (el && el !== document.body) {
+      if (el.getAttribute && el.getAttribute('data-page') !== null) { tab = parseInt(el.getAttribute('data-page'), 10); break; }
+      el = el.parentNode;
+    }
+    drag.tab = tab === page ? -1 : tab;
+    setDropTab(drag.tab);
+    if (drag.tab >= 0) return;
+    var t = slotAt(e.clientX, e.clientY), at = drag.order.indexOf(drag.j);
+    if (t >= 0 && t !== at) {
+      drag.order.splice(at, 1);
+      drag.order.splice(t, 0, drag.j);
+      layoutOrder();
+    }
+  }
+  function editUp() {
+    if (!drag) return;
+    var d = drag; drag = null;
+    if (!d.moved) { select(page, d.j); return; }
+    delClass(document.body, 'dragging');
+    setDropTab(-1);
+    if (d.tab >= 0) {
+      post({ type: 'edit-move-tab', page: page, index: d.j, toPage: d.tab });
+      return;
+    }
+    var to = d.order.indexOf(d.j);
+    delClass(d.cell, 'dragging');
+    place(d.cell, slots[to]);  // glide into its slot, then tell the editor
+    setTimeout(function () {
+      if (to !== d.j) post({ type: 'edit-move', page: page, from: d.j, to: to });
+      else render(false);
+    }, 230);
+  }
+  function select(pi, bi) {
+    sel = [pi, bi];
+    for (var k = 0; k < cells.length; k++) { if (k === bi) addClass(cells[k], 'sel'); else delClass(cells[k], 'sel'); }
+    post({ type: 'edit-select', page: pi, index: bi });
+  }
+  if (EDIT) {
+    document.addEventListener('mousemove', editMove);
+    document.addEventListener('mouseup', editUp);
+    document.addEventListener('mouseleave', function () { if (drag && drag.moved) { drag.tab = -1; drag.order = null; drag = null; delClass(document.body, 'dragging'); setDropTab(-1); render(false); } else drag = null; });
+    document.addEventListener('mousedown', function (e) {
+      if (e.target === document.body || e.target === $('grid') || e.target === $('empty')) { sel = null; render(false); post({ type: 'edit-select', page: page, index: -1 }); }
+    });
+    window.addEventListener('message', function (ev) {
+      if (ev.origin !== location.origin) return;
+      var d = ev.data || {};
+      if (d.type !== 'edit-sync') return;
+      deck = d.deck; deckLoaded = true;
+      if (typeof d.page === 'number') { page = d.page; onStats = false; }
+      sel = d.sel || null;
+      if (!drag) render(false);
+    });
+  }
+
   function go(i) {
     if (i === page && !onStats) return;
     page = i; onStats = false;
-    try { localStorage.setItem('deckPage', String(i)); localStorage.setItem('deckStats', '0'); } catch (e) {}
+    if (!EDIT) try { localStorage.setItem('deckPage', String(i)); localStorage.setItem('deckStats', '0'); } catch (e) {}
     sendView();
     render(true);
   }
@@ -599,13 +743,19 @@ body.narrow #clock{padding:0 4px}
   window.addEventListener('orientationchange', scheduleLayout);
   tick(); setInterval(tick, 10000);
 
+  if (EDIT) {
+    started = true;
+    addClass(document.body, 'edit');
+    $('splash').style.display = 'none';
+    post({ type: 'edit-ready', icons: ICONS });
+  }
   if (DEMO) {
     setLive(true);
     window.addEventListener('message', function (ev) {
       var d = ev.data || {};
       if (d.type === 'deck' || d.type === 'result' || d.type === 'notify' || d.type === 'stats') handle(d);
     });
-    try { parent.postMessage({ type: 'ready' }, '*'); } catch (e) {}
+    if (!EDIT) try { parent.postMessage({ type: 'ready' }, '*'); } catch (e) {}
   }
   render(false);
   connect();
