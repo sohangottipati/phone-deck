@@ -53,6 +53,8 @@ CONFIG = os.path.join(DATA, "deck.json")
 KEYFILE = os.path.join(DATA, "deck_key.txt")
 PAGE_FILE = os.path.join(BUNDLE, "deck_page.html")
 DEFAULT_PORT = 8770
+# Release builds set this from the release tag (see .github/workflows/build.yml).
+VERSION = "1.1.0"
 
 DEFAULT_DECK = {
     "pages": [

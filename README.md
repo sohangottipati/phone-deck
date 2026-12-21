@@ -26,6 +26,12 @@ Try the demo in your browser: [sohan.website/deck/demo](https://sohan.website/de
 
 The exe keeps its files in `%APPDATA%\PhoneDeck`. **Open folder** in the window takes you there.
 
+## Updates
+
+You only download the exe once. Each time Phone Deck opens, it checks this repo's latest release. If there's a newer version, a popup shows what's new with **Update now**, **Later** and **Skip this version**. **Update now** downloads the new exe, checks it against the size and SHA-256 that GitHub reports, swaps it in and restarts. Your buttons, key and settings stay as they are. **Check for updates** at the top of the window checks on demand (and still offers a version you skipped).
+
+Running from source, the popup opens the download page instead.
+
 ## Set up the phone
 
 1. Connect the phone to the **same Wi-Fi** as the PC.
@@ -111,7 +117,7 @@ Needs [Python](https://www.python.org/downloads/) 3.10 or newer.
 
 Here, `deck.json` and `deck_key.txt` live next to the script. From a terminal, `python phone_deck.py` runs the server without the window (`--test` logs presses instead of pressing keys, `--port 8770`, `--new-key`).
 
-To build the exe yourself, double-click `build_exe.bat`; it makes `dist\PhoneDeck.exe`. To ship a new version, publish a release on GitHub (**Releases → Draft a new release**, new tag like `v1.1.0`, **Publish**): GitHub Actions builds the exe and attaches it, and the download link always points to the latest release.
+To build the exe yourself, double-click `build_exe.bat`; it makes `dist\PhoneDeck.exe`. To ship a new version, publish a release on GitHub (**Releases → Draft a new release**, a new tag like `v1.2.0`, **Publish**). GitHub Actions stamps that version into the app, builds the exe and attaches it. Everyone running an older version gets the update popup next time they open Phone Deck, and the download link always points to the latest release. Tags must look like `v1.2.3`.
 
 ## How it works
 
@@ -134,6 +140,7 @@ To build the exe yourself, double-click `build_exe.bat`; it makes `dist\PhoneDec
 | file | what it is |
 |---|---|
 | `Phone Deck.pyw` | the window app (tkinter) |
+| `updater.py` | checks for, downloads and installs updates |
 | `phone_deck.py` | the server |
 | `deck_page.html` | the phone page |
 | `deck.example.json` | the default buttons |
