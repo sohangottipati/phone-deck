@@ -111,7 +111,7 @@ Needs [Python](https://www.python.org/downloads/) 3.10 or newer.
 
 Here, `deck.json` and `deck_key.txt` live next to the script. From a terminal, `python phone_deck.py` runs the server without the window (`--test` logs presses instead of pressing keys, `--port 8770`, `--new-key`).
 
-To build the exe yourself, double-click `build_exe.bat`; it makes `dist\PhoneDeck.exe`. Pushing a tag like `v1.1.0` to this repo builds it on GitHub Actions and publishes it as a Release.
+To build the exe yourself, double-click `build_exe.bat`; it makes `dist\PhoneDeck.exe`. To ship a new version, publish a release on GitHub (**Releases → Draft a new release**, new tag like `v1.1.0`, **Publish**): GitHub Actions builds the exe and attaches it, and the download link always points to the latest release.
 
 ## How it works
 
