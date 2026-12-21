@@ -3,7 +3,12 @@ Build Phone Deck for Windows:
   dist/PhoneDeck/            the app folder (PhoneDeck.exe + _internal/)
   dist/PhoneDeckSetup.exe    the installer, if Inno Setup's ISCC.exe is available
 
-Used by build_exe.bat and GitHub Actions. Run from the repo root:  python packaging/build.py
+Used by build_exe.bat and GitHub Actions. Run from the repo root:
+  python packaging/build.py             app, then installer
+  python packaging/build.py app         only the app folder
+  python packaging/build.py installer   only the installer, from an existing dist/PhoneDeck/
+GitHub Actions builds in two steps so SignPath can sign PhoneDeck.exe before
+it goes into the installer, and then sign the installer.
 
 Why a folder + installer instead of one self-extracting exe: a "onefile" exe
 unpacks itself to a temp folder and runs from there, which is what malware
@@ -66,8 +71,7 @@ def find_iscc():
     return None
 
 
-def main():
-    v = version()
+def build_app(v):
     sep = ";" if os.name == "nt" else ":"
     print(f"Building Phone Deck {v}")
     subprocess.check_call([
@@ -77,12 +81,30 @@ def main():
         "--hidden-import", "pynput.keyboard._win32", "--hidden-import", "pynput.mouse._win32",
         "Phone Deck.pyw",
     ])
+
+
+def build_installer(v, required):
     iscc = find_iscc()
     if not iscc:
+        if required:
+            sys.exit("Inno Setup 6 (ISCC.exe) not found.")
         print("Inno Setup not found: built dist/PhoneDeck/ only (no installer).")
         return
+    if not os.path.exists(os.path.join("dist", "PhoneDeck", "PhoneDeck.exe")):
+        sys.exit("dist/PhoneDeck/PhoneDeck.exe not found: build the app first.")
     subprocess.check_call([iscc, f"/DMyVersion={v}", os.path.join("packaging", "PhoneDeck.iss")])
     print("Installer: dist/PhoneDeckSetup.exe")
+
+
+def main():
+    stage = sys.argv[1] if len(sys.argv) > 1 else "all"
+    if stage not in ("all", "app", "installer"):
+        sys.exit("usage: python packaging/build.py [app|installer]")
+    v = version()
+    if stage in ("all", "app"):
+        build_app(v)
+    if stage in ("all", "installer"):
+        build_installer(v, required=stage == "installer")
 
 
 if __name__ == "__main__":

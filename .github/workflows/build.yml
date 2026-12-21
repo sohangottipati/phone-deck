@@ -16,6 +16,16 @@ on:
 
 permissions:
   contents: write
+  actions: read   # SignPath reads the job and downloads the artifact to sign
+
+# Code signing with SignPath (see CODE_SIGNING.md). Release builds are signed
+# once the repo has the secret SIGNPATH_API_TOKEN and the variable
+# SIGNPATH_ORGANIZATION_ID; until then, and for every other build, the steps
+# below are skipped and the build is unsigned.
+env:
+  SIGN: ${{ github.event_name == 'release' && secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
+  SIGNPATH_PROJECT: ${{ vars.SIGNPATH_PROJECT_SLUG || 'phone-deck' }}
+  SIGNPATH_POLICY: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
 
 jobs:
   build:
@@ -56,8 +66,70 @@ jobs:
           if ($r.StatusCode -ne 200 -or $r.Content -notmatch 'Phone Deck') { throw 'server did not serve the deck page' }
           if ($n.Content -notmatch 'phones') { throw '/notify did not answer' }
           Remove-Item deck.json, deck_key.txt
-      - name: Build the app and installer
-        run: python packaging/build.py
+      - name: Build the app
+        run: python packaging/build.py app
+
+      - name: Upload the unsigned app for signing
+        if: env.SIGN == 'true'
+        id: unsigned-app
+        uses: actions/upload-artifact@v4
+        with:
+          name: PhoneDeck-app-unsigned
+          path: dist/PhoneDeck/
+      - name: Sign PhoneDeck.exe with SignPath
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ env.SIGNPATH_PROJECT }}
+          signing-policy-slug: ${{ env.SIGNPATH_POLICY }}
+          artifact-configuration-slug: app
+          github-artifact-id: ${{ steps.unsigned-app.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: dist/PhoneDeck-signed
+      - name: Use the signed app
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force dist\PhoneDeck
+          Move-Item dist\PhoneDeck-signed dist\PhoneDeck
+          $sig = Get-AuthenticodeSignature dist\PhoneDeck\PhoneDeck.exe
+          Write-Host "PhoneDeck.exe: $($sig.Status) $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne 'Valid') { throw 'PhoneDeck.exe is not validly signed' }
+
+      - name: Build the installer
+        run: python packaging/build.py installer
+
+      - name: Upload the unsigned installer for signing
+        if: env.SIGN == 'true'
+        id: unsigned-setup
+        uses: actions/upload-artifact@v4
+        with:
+          name: PhoneDeckSetup-unsigned
+          path: dist/PhoneDeckSetup.exe
+      - name: Sign PhoneDeckSetup.exe with SignPath
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ env.SIGNPATH_PROJECT }}
+          signing-policy-slug: ${{ env.SIGNPATH_POLICY }}
+          artifact-configuration-slug: installer
+          github-artifact-id: ${{ steps.unsigned-setup.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: dist/signed
+      - name: Use the signed installer
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: |
+          Move-Item -Force dist\signed\PhoneDeckSetup.exe dist\PhoneDeckSetup.exe
+          $sig = Get-AuthenticodeSignature dist\PhoneDeckSetup.exe
+          Write-Host "PhoneDeckSetup.exe: $($sig.Status) $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne 'Valid') { throw 'PhoneDeckSetup.exe is not validly signed' }
       - name: Install it silently and check the app starts
         shell: pwsh
         run: |

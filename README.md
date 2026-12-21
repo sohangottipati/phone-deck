@@ -121,7 +121,7 @@ Phone Deck presses keys on your PC and is made with PyInstaller, two things anti
 
 Two things only code signing fixes, and the false-positive report is how you clear a detection quickly:
 
-- **SmartScreen** ("Windows protected your PC") shows for any unsigned download until it builds reputation. Signing with [Azure Trusted Signing](https://learn.microsoft.com/azure/trusted-signing/) or the free [SignPath Foundation](https://signpath.org/) program for open-source projects removes it; the workflow can sign the exe and installer once a certificate is set up.
+- **SmartScreen** ("Windows protected your PC") shows for unsigned downloads. Release builds are set up to be signed through the free [SignPath Foundation](https://signpath.org/) program for open-source projects; see [CODE_SIGNING.md](CODE_SIGNING.md) for the policy and status. A signed download can still show the warning for a short while until it has been downloaded enough.
 - **If Defender still flags a release**, report it as a false positive at [Microsoft's file submission page](https://www.microsoft.com/wdsi/filesubmission) (choose *Incorrectly detected as malware*). Microsoft usually clears it within a day or two, for everyone.
 
 Or run from source (below), which has nothing to flag.
@@ -162,7 +162,8 @@ To build it yourself, double-click `build_exe.bat`; it makes the app in `dist\Ph
 | `phone_deck.py` | the server |
 | `deck_page.html` | the phone page |
 | `deck.example.json` | the default buttons |
-| `packaging/` | build script, installer script (`PhoneDeck.iss`), release version stamp |
+| `packaging/` | build script, installer script (`PhoneDeck.iss`), release version stamp, SignPath artifact configurations |
+| `CODE_SIGNING.md` | code signing policy and privacy statement |
 | `build_exe.bat`, `icon.ico` | build it yourself |
 
 Never commit `deck.json`, `deck_key.txt` or `settings.txt`. They're in `.gitignore`.
