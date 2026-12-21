@@ -9,6 +9,9 @@ Turn an old Android phone into a Stream Deck for your Windows PC, over Wi-Fi. No
 - **"Claude Code is done" buzz:** the phone buzzes and shows a banner when Claude Code finishes a task or needs your answer.
 - **Stats tab:** CPU and GPU load and temperature, RAM, VRAM, disk and network, with live graphs.
 - **Live config:** edit `deck.json`, save, and every phone updates.
+- **The PC app** shows the address and key for the phone, a live copy of your buttons that lights up as you press them, and the settings. It updates itself.
+
+![The Phone Deck window on the PC](docs/pc.png)
 
 Try the demo in your browser: [sohan.website/deck/demo](https://sohan.website/deck/demo).
 

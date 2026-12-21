@@ -4,13 +4,16 @@ the deck server with no terminal. It shows the link for the phone, the buttons
 pressed, and settings like "Start with Windows".
 """
 import json
+import math
 import os
 import queue
 import subprocess
 import sys
 import threading
 import tkinter as tk
+import time
 import webbrowser
+from tkinter import font as tkfont
 from tkinter import messagebox
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -23,11 +26,14 @@ ICON_FILE = os.path.join(pd.BUNDLE, "icon.ico")
 SETTINGS = os.path.join(pd.DATA, "settings.txt")
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
-BG, CARD, EDGE = "#0f1216", "#171c22", "#262d36"
-INK, SUB, ACCENT, GOOD, BAD = "#f0f3f5", "#8d99a8", "#3d8bfd", "#30c46c", "#e5484d"
-FONT = "Segoe UI" if sys.platform == "win32" else "Helvetica"
-MONO = "Consolas" if sys.platform == "win32" else "Courier"
-
+# Same palette as the phone page and sohan.website/deck.
+BG, CARD, FIELD, EDGE, RAISED = "#0b0d10", "#151a21", "#0e1217", "#232b35", "#1f2630"
+INK, SUB, MUTED = "#f0f3f5", "#8d99a8", "#5b6675"
+ACCENT, ACCENT_HI, GOOD, BAD, WARN = "#3d8bfd", "#5aa2ff", "#30c46c", "#e5484d", "#f5a524"
+if sys.platform == "win32":
+    FONT, SEMI, MONO = "Segoe UI", "Segoe UI Semibold", "Consolas"
+else:  # previews on Linux/macOS
+    FONT, SEMI, MONO = "Inter", "Inter Semi Bold", "DejaVu Sans Mono"
 
 # ---------------------------------------------------------------- settings + shortcuts
 def load_settings():
@@ -100,6 +106,277 @@ def open_path(path):
         subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", path])
 
 
+def clean_notes(text, limit=700):
+    """Release notes (Markdown) as plain text for the update popup."""
+    out, blank = [], False
+    for line in (text or "").replace("\r", "").split("\n"):
+        line = line.replace("**", "").replace("`", "").rstrip()
+        if line.lstrip().startswith(("- ", "* ")):
+            line = "\u2022  " + line.lstrip()[2:]
+        if not line.strip():
+            blank = bool(out)
+            continue
+        if blank:
+            out.append("")
+        out.append(line.lstrip("# "))
+        blank = False
+    text = "\n".join(out)
+    if len(text) > limit:
+        text = text[:limit].rsplit("\n", 1)[0] + "\n..."
+    return text
+
+
+# ---------------------------------------------------------------- drawing helpers
+S = 1.0  # screen scale (1.0 at 96 dpi), set in main()
+
+
+def px(n):
+    return int(round(n * S))
+
+
+def mix(a, b, t):
+    """Blend two #rrggbb colors: t=0 gives a, t=1 gives b."""
+    a, b = a.lstrip("#"), b.lstrip("#")
+    ca = [int(a[i:i + 2], 16) for i in (0, 2, 4)]
+    cb = [int(b[i:i + 2], 16) for i in (0, 2, 4)]
+    return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(ca, cb))
+
+
+def safe_color(c, default="#444444"):
+    c = str(c).strip()
+    if len(c) == 4 and c.startswith("#"):
+        c = "#" + "".join(ch * 2 for ch in c[1:])
+    try:
+        int(c[1:], 16)
+        return c.lower() if len(c) == 7 and c.startswith("#") else default
+    except ValueError:
+        return default
+
+
+def text_on(color):
+    r, g, b = (int(color[i:i + 2], 16) for i in (1, 3, 5))
+    return "#10151b" if (0.299 * r + 0.587 * g + 0.114 * b) > 170 else "#ffffff"
+
+
+def round_rect(canvas, x1, y1, x2, y2, r, **kw):
+    """A rectangle with rounded corners (r up to half the height makes a pill)."""
+    r = max(0, min(r, (x2 - x1) / 2, (y2 - y1) / 2))
+    steps = max(2, int(r / 2))
+    pts = []
+    for cx, cy, start in ((x2 - r, y1 + r, -90), (x2 - r, y2 - r, 0), (x1 + r, y2 - r, 90), (x1 + r, y1 + r, 180)):
+        for i in range(steps + 1):
+            a = math.radians(start + 90 * i / steps)
+            pts += [cx + r * math.cos(a), cy + r * math.sin(a)]
+    return canvas.create_polygon(pts, **kw)
+
+
+class Card(tk.Canvas):
+    """A rounded panel. Put widgets in .inner. expand=True fills the height it's given."""
+
+    def __init__(self, parent, fill=CARD, outline=EDGE, pad=16, radius=14, expand=False, fit_width=False):
+        super().__init__(parent, bg=parent["bg"], highlightthickness=0, bd=0)
+        self.fill, self.outline, self.pad, self.radius, self.expand = fill, outline, px(pad), px(radius), expand
+        self.fit_width = fit_width
+        self.inner = tk.Frame(self, bg=fill)
+        self.win = self.create_window(self.pad, self.pad, window=self.inner, anchor="nw")
+        self.inner.bind("<Configure>", self._fit)
+        self.bind("<Configure>", self._draw)
+
+    def _fit(self, _e=None):
+        if not self.expand:
+            self.configure(height=self.inner.winfo_reqheight() + 2 * self.pad)
+        if self.fit_width:
+            self.configure(width=self.inner.winfo_reqwidth() + 2 * self.pad)
+
+    def _draw(self, _e=None):
+        w, h = self.winfo_width(), self.winfo_height()
+        self.delete("bg")
+        round_rect(self, 1, 1, w - 2, h - 2, self.radius, fill=self.fill, outline=self.outline, tags="bg")
+        self.tag_lower("bg")
+        self.itemconfigure(self.win, width=max(1, w - 2 * self.pad))
+        if self.expand:
+            self.itemconfigure(self.win, height=max(1, h - 2 * self.pad))
+
+    def set_fill(self, fill):
+        self.fill = fill
+        self.inner.configure(bg=fill)
+        for w in self.inner.winfo_children():
+            try:
+                w.configure(bg=fill)
+            except tk.TclError:
+                pass
+        self._draw()
+
+
+class Btn(tk.Canvas):
+    """A rounded button. kind: primary, ghost, quiet, tab, tab-on."""
+    STYLES = {
+        "primary": (ACCENT, ACCENT_HI, "#ffffff"),
+        "ghost": (RAISED, "#2a333f", INK),
+        "quiet": (None, RAISED, SUB),
+        "tab": (None, RAISED, SUB),
+        "tab-on": ("#1c3557", "#22406a", "#cfe2ff"),
+    }
+
+    def __init__(self, parent, text, cmd, kind="ghost", small=False):
+        self.bgc = parent["bg"]
+        self.font = tkfont.Font(family=SEMI, size=9 if small else 10)
+        self.small, self.cmd, self.text, self.hover = small, cmd, text, False
+        super().__init__(parent, bg=self.bgc, highlightthickness=0, bd=0, cursor="hand2",
+                         height=px(28 if small else 36))
+        self.set_kind(kind, redraw=False)
+        self.set_text(text)
+        self.bind("<Enter>", lambda e: self._hover(True))
+        self.bind("<Leave>", lambda e: self._hover(False))
+        self.bind("<ButtonPress-1>", lambda e: self.move("all", 0, 1))
+        self.bind("<ButtonRelease-1>", self._release)
+
+    def set_kind(self, kind, redraw=True):
+        self.kind = kind
+        if redraw:
+            self.draw()
+
+    def set_text(self, text):
+        self.text = text
+        self.configure(width=self.font.measure(text) + px(22 if self.small else 30))
+        self.draw()
+
+    def _hover(self, on):
+        self.hover = on
+        self.draw()
+
+    def _release(self, e):
+        self.draw()
+        if 0 <= e.x <= self.winfo_width() and 0 <= e.y <= self.winfo_height() and self.cmd:
+            self.cmd()
+
+    def draw(self):
+        base, hov, fg = self.STYLES[self.kind]
+        fill = hov if self.hover else (base or self.bgc)
+        w, h = int(self["width"]), int(self["height"])
+        self.delete("all")
+        round_rect(self, 0, 0, w - 1, h - 1, px(8 if self.small else 10), fill=fill, outline="")
+        self.create_text(w / 2, h / 2, text=self.text, fill=fg, font=self.font)
+
+
+class Toggle(tk.Canvas):
+    """An on/off switch bound to a BooleanVar; cmd runs after each flip."""
+
+    def __init__(self, parent, var, cmd):
+        self.var, self.cmd = var, cmd
+        self.w, self.h = px(40), px(22)
+        super().__init__(parent, width=self.w, height=self.h, bg=parent["bg"], highlightthickness=0,
+                         bd=0, cursor="hand2")
+        self.pos = 1.0 if var.get() else 0.0
+        self.draw()
+        self.bind("<Button-1>", self.flip)
+
+    def flip(self, _e=None):
+        self.var.set(not self.var.get())
+        self.animate()
+        self.cmd()
+
+    def sync(self):
+        self.animate()
+
+    def animate(self):
+        goal = 1.0 if self.var.get() else 0.0
+        step = 0.25 if goal > self.pos else -0.25
+        if abs(goal - self.pos) <= 0.25:
+            self.pos = goal
+            self.draw()
+            return
+        self.pos += step
+        self.draw()
+        self.after(16, self.animate)
+
+    def draw(self):
+        self.delete("all")
+        w, h, p = self.w, self.h, px(3)
+        round_rect(self, 0, 0, w - 1, h - 1, h / 2, fill=mix("#2a323d", ACCENT, self.pos), outline="")
+        d = h - 2 * p
+        x = p + (w - 2 * p - d) * self.pos
+        self.create_oval(x, p, x + d, p + d, fill="#ffffff", outline="")
+
+
+class Pill(tk.Canvas):
+    """The status badge: a colored dot and text on a tinted pill."""
+
+    def __init__(self, parent):
+        self.font = tkfont.Font(family=SEMI, size=9)
+        super().__init__(parent, bg=parent["bg"], highlightthickness=0, bd=0, height=px(28))
+        self.set("Starting...", SUB)
+
+    def set(self, text, color):
+        w, h = self.font.measure(text) + px(40), int(self["height"])
+        self.configure(width=w)
+        self.delete("all")
+        round_rect(self, 0, 0, w - 1, h - 1, h / 2, fill=mix(color, BG, 0.84), outline=mix(color, BG, 0.65))
+        r = px(4)
+        self.create_oval(px(14) - r, h / 2 - r, px(14) + r, h / 2 + r, fill=color, outline="")
+        self.create_text(px(26), h / 2, text=text, fill=mix(color, "#ffffff", 0.35), font=self.font, anchor="w")
+
+
+class DeckPreview(tk.Canvas):
+    """A live picture of one page of the deck. flash(label) lights a button up."""
+
+    def __init__(self, parent):
+        super().__init__(parent, bg=parent["bg"], highlightthickness=0, bd=0)
+        self.buttons, self.lit, self.message = [], set(), ""
+        self.fonts = [tkfont.Font(family=SEMI, size=n) for n in (10, 9, 8, 7)]
+        self.bind("<Configure>", lambda e: self.draw())
+
+    def fit_font(self, label, width):
+        """The biggest font that fits each word of the label on one line."""
+        words = label.split() or [label]
+        for f in self.fonts:
+            if max(f.measure(w) for w in words) <= width:
+                return f
+        return self.fonts[-1]
+
+    def show(self, buttons, message=""):
+        self.buttons, self.message = buttons, message
+        self.draw()
+
+    def flash(self, index, ok=True):
+        self.lit.add((index, ok))
+        self.draw()
+        self.after(320, lambda: (self.lit.discard((index, ok)), self.draw()))
+
+    def draw(self):
+        self.delete("all")
+        w, h = self.winfo_width(), self.winfo_height()
+        if w < 20 or h < 20:
+            return
+        if self.message or not self.buttons:
+            self.create_text(w / 2, h / 2, text=self.message or "This page has no buttons yet.",
+                             fill=BAD if self.message else SUB, font=(FONT, 10), width=w - px(40), justify="center")
+            return
+        n, gap = len(self.buttons), px(10)
+        best = None
+        for cols in range(1, n + 1):
+            rows = -(-n // cols)
+            cw, ch = (w - gap * (cols - 1)) / cols, (h - gap * (rows - 1)) / rows
+            score = min(cw, ch * 1.25)
+            if best is None or score > best[0]:
+                best = (score, cols, cw, min(ch, cw * 1.1))
+        _, cols, cw, ch = best
+        rows = -(-n // cols)
+        top = (h - (ch * rows + gap * (rows - 1))) / 2
+        for i, b in enumerate(self.buttons):
+            r, c = divmod(i, cols)
+            x, y = c * (cw + gap), top + r * (ch + gap)
+            color = safe_color(b.get("color"))
+            lit = [ok for (j, ok) in self.lit if j == i]
+            fill = mix(color, "#ffffff", 0.35) if lit else color
+            round_rect(self, x, y + px(3), x + cw, y + ch, px(12), fill=mix(color, "#000000", 0.45), outline="")
+            round_rect(self, x, y, x + cw, y + ch - px(2), px(12), fill=fill,
+                       outline=("#ffffff" if lit[0] else BAD) if lit else "", width=px(2))
+            self.create_text(x + cw / 2, y + ch / 2, text=b.get("label", "?"), fill=text_on(fill),
+                             font=self.fit_font(b.get("label", "?"), cw - px(14)), width=cw - px(14),
+                             justify="center")
+
+
 # ---------------------------------------------------------------- window
 class App:
     def __init__(self, root):
@@ -108,11 +385,16 @@ class App:
         self.server = None
         self.settings = load_settings()
         self.clients = 0
+        self.presses = 0
+        self.started_at = None
+        self.deck = None
+        self.deck_mtime = None
+        self.page = 0
 
         root.title(APP_NAME)
         root.configure(bg=BG)
-        root.geometry("460x760")
-        root.minsize(420, 640)
+        root.geometry(f"{px(980)}x{px(720)}")
+        root.minsize(px(880), px(660))
         if os.path.exists(ICON_FILE):
             try:
                 root.iconbitmap(ICON_FILE)
@@ -120,127 +402,274 @@ class App:
                 pass
         root.protocol("WM_DELETE_WINDOW", self.quit)
         self.build()
+        dark_title_bar(root)
         root.after(100, self.poll)
         root.after(50, self.boot)
+        root.after(200, self.tick)
         root.after(1500, self.refresh_startup_link)
         if "--minimized" in sys.argv:
             root.iconify()
 
     # -- ui helpers
     def label(self, parent, text="", size=10, color=INK, bold=False, font=None, **kw):
-        return tk.Label(parent, text=text, bg=parent["bg"], fg=color,
-                        font=(font or FONT, size, "bold" if bold else "normal"), **kw)
+        fam = font or (SEMI if bold else FONT)
+        return tk.Label(parent, text=text, bg=parent["bg"], fg=color, font=(fam, size), **kw)
 
-    def button(self, parent, text, cmd, primary=False):
-        b = tk.Button(parent, text=text, command=cmd, relief="flat", bd=0, cursor="hand2",
-                      bg=ACCENT if primary else EDGE, fg="#ffffff", activebackground="#5aa2ff" if primary else "#333c47",
-                      activeforeground="#ffffff", font=(FONT, 10, "bold"), padx=12, pady=7)
-        return b
+    def wrapping(self, parent, text, size=10, color=INK):
+        """A label that wraps to whatever width it gets."""
+        lbl = self.label(parent, text, size, color, anchor="w", justify="left")
+        lbl.bind("<Configure>", lambda e: lbl.configure(wraplength=max(50, e.width - 4)))
+        return lbl
 
-    def check(self, parent, text, var, cmd):
-        return tk.Checkbutton(parent, text=text, variable=var, command=cmd, bg=parent["bg"], fg=INK,
-                              selectcolor=CARD, activebackground=parent["bg"], activeforeground=INK,
-                              font=(FONT, 10), anchor="w", bd=0, highlightthickness=0)
+    def eyebrow(self, parent, text):
+        return self.label(parent, text.upper(), 8, SUB, bold=True)
 
-    def card(self, parent):
-        f = tk.Frame(parent, bg=CARD, highlightbackground=EDGE, highlightthickness=1)
-        f.pack(fill="x", padx=16, pady=(0, 12))
-        return f
+    def button(self, parent, text, cmd, primary=False, kind=None, small=False):
+        return Btn(parent, text, cmd, kind or ("primary" if primary else "ghost"), small)
 
     def build(self):
         r = self.root
-        head = tk.Frame(r, bg=BG)
-        head.pack(fill="x", padx=16, pady=(16, 12))
-        title = tk.Frame(head, bg=BG)
-        title.pack(fill="x")
-        self.label(title, "Phone Deck", 20, bold=True).pack(side="left")
-        self.label(title, f"v{pd.VERSION}", 9, SUB).pack(side="left", padx=(8, 0), pady=(10, 0))
-        self.upd_link = tk.Label(title, text="Check for updates", bg=BG, fg=ACCENT, cursor="hand2",
-                                 font=(FONT, 9, "underline"))
-        self.upd_link.pack(side="right", pady=(10, 0))
-        self.upd_link.bind("<Button-1>", lambda e: self.check_updates(manual=True))
-        st = tk.Frame(head, bg=BG)
-        st.pack(anchor="w", pady=(4, 0))
-        self.dot = tk.Canvas(st, width=12, height=12, bg=BG, highlightthickness=0)
-        self.dot_id = self.dot.create_oval(2, 2, 11, 11, fill=SUB, outline="")
-        self.dot.pack(side="left", padx=(0, 6))
-        self.status = self.label(st, "Starting...", 10, SUB)
-        self.status.pack(side="left")
+        outer = tk.Frame(r, bg=BG)
+        outer.pack(fill="both", expand=True, padx=px(22), pady=(px(18), px(16)))
 
-        # phone instructions
-        c = self.card(r)
-        inner = tk.Frame(c, bg=CARD)
-        inner.pack(fill="x", padx=14, pady=12)
-        self.label(inner, "ON THE PHONE", 8, SUB, bold=True).pack(anchor="w")
-        self.label(inner, f"Open {WEBSITE} and enter:", 10).pack(anchor="w", pady=(6, 4))
-        grid = tk.Frame(inner, bg=CARD)
-        grid.pack(anchor="w")
-        self.label(grid, "PC address", 9, SUB).grid(row=0, column=0, sticky="w", padx=(0, 18))
-        self.label(grid, "Key", 9, SUB).grid(row=0, column=1, sticky="w")
-        self.ip_lbl = self.label(grid, "...", 15, bold=True, font=MONO)
-        self.ip_lbl.grid(row=1, column=0, sticky="w", padx=(0, 18))
-        self.key_lbl = self.label(grid, "...", 15, ACCENT, bold=True, font=MONO)
-        self.key_lbl.grid(row=1, column=1, sticky="w")
-        self.label(inner, "or type the full link:", 9, SUB).pack(anchor="w", pady=(10, 2))
-        row = tk.Frame(inner, bg=CARD)
-        row.pack(fill="x")
-        self.url_lbl = self.label(row, "...", 9, INK, font=MONO, anchor="w")
-        self.url_lbl.pack(side="left", fill="x", expand=True)
-        self.button(row, "Copy", self.copy_link).pack(side="right")
+        # header: logo, name, status, version
+        head = tk.Frame(outer, bg=BG)
+        head.pack(fill="x", pady=(0, px(16)))
+        logo = tk.Canvas(head, width=px(44), height=px(44), bg=BG, highlightthickness=0)
+        round_rect(logo, 0, 0, px(43), px(43), px(12), fill=CARD, outline=EDGE)
+        cols = [ACCENT, GOOD, "#8e44ad", WARN, ACCENT, BAD, GOOD, "#8e44ad", ACCENT]
+        for i, c in enumerate(cols):
+            y, x = divmod(i, 3)
+            x0, y0 = px(9) + x * px(9), px(9) + y * px(9)
+            round_rect(logo, x0, y0, x0 + px(7), y0 + px(7), px(1), fill=c, outline="")
+        logo.pack(side="left")
+        names = tk.Frame(head, bg=BG)
+        names.pack(side="left", padx=(px(12), 0))
+        self.label(names, "Phone Deck", 17, bold=True).pack(anchor="w")
+        self.label(names, "Your phone as a Stream Deck", 9, SUB).pack(anchor="w")
+        right = tk.Frame(head, bg=BG)
+        right.pack(side="right")
+        self.upd_btn = self.button(right, "Check for updates", lambda: self.check_updates(manual=True),
+                                   kind="quiet", small=True)
+        self.upd_btn.pack(side="right")
+        self.label(right, f"v{pd.VERSION}", 9, MUTED).pack(side="right", padx=(0, px(4)))
+        self.pill = Pill(right)
+        self.pill.pack(side="right", padx=(0, px(14)))
 
-        # actions
-        bar = tk.Frame(r, bg=BG)
-        bar.pack(fill="x", padx=16, pady=(0, 12))
-        self.button(bar, "Edit buttons", self.edit_deck, primary=True).pack(side="left")
-        self.button(bar, "Open folder", lambda: open_path(pd.DATA)).pack(side="left", padx=6)
-        self.button(bar, "New key", self.new_key).pack(side="left")
-        self.toggle_btn = self.button(bar, "Stop", self.toggle)
-        self.toggle_btn.pack(side="right")
+        self.label(outer, "Phone can't connect? Use the same Wi-Fi, and allow Phone Deck through Windows Firewall "
+                          "on Private networks.", 8, MUTED).pack(side="bottom", anchor="w", pady=(px(12), 0))
+        body = tk.Frame(outer, bg=BG)
+        body.pack(fill="both", expand=True)
+        body.columnconfigure(0, weight=11, uniform="col")
+        body.columnconfigure(1, weight=9, uniform="col")
+        body.rowconfigure(0, weight=1)
+        left = tk.Frame(body, bg=BG)
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, px(8)))
+        rightc = tk.Frame(body, bg=BG)
+        rightc.grid(row=0, column=1, sticky="nsew", padx=(px(8), 0))
+
+        # connect card
+        c = Card(left, pad=18)
+        c.pack(fill="x")
+        ci = c.inner
+        self.eyebrow(ci, "Connect your phone").pack(anchor="w")
+        line = tk.Frame(ci, bg=CARD)
+        line.pack(anchor="w", pady=(px(6), px(12)))
+        self.label(line, "On the phone, open ", 10, INK).pack(side="left")
+        self.label(line, WEBSITE, 10, ACCENT_HI, bold=True).pack(side="left")
+        self.label(line, " and enter:", 10, INK).pack(side="left")
+        fields = tk.Frame(ci, bg=CARD)
+        fields.pack(fill="x")
+        fields.columnconfigure(0, weight=1, uniform="f")
+        fields.columnconfigure(1, weight=1, uniform="f")
+        self.ip_lbl = self.field(fields, 0, "PC address", INK, self.copy_ip)
+        self.key_lbl = self.field(fields, 1, "Key", ACCENT_HI, self.copy_key)
+        row = tk.Frame(ci, bg=CARD)
+        row.pack(fill="x", pady=(px(12), 0))
+        self.button(row, "Copy link", self.copy_link, small=True).pack(side="right")
+        self.label(row, "Or open", 9, SUB).pack(side="left")
+        self.url_lbl = self.label(row, "...", 9, SUB, font=MONO, anchor="w")
+        self.url_lbl.pack(side="left", fill="x", expand=True, padx=(px(6), px(8)))
+
+        # deck preview card
+        d = Card(left, pad=18, expand=True)
+        d.pack(fill="both", expand=True, pady=(px(14), 0))
+        di = d.inner
+        dh = tk.Frame(di, bg=CARD)
+        dh.pack(fill="x")
+        self.eyebrow(dh, "Your buttons").pack(side="left")
+        self.button(dh, "Edit buttons", self.edit_deck, primary=True, small=True).pack(side="right")
+        self.tabs = tk.Frame(di, bg=CARD)
+        self.tabs.pack(fill="x", pady=(px(8), px(10)))
+        self.preview = DeckPreview(di)
+        self.preview.pack(fill="both", expand=True)
+        self.label(di, "Lights up when you press a button on the phone. Save deck.json and both update.",
+                   8, MUTED).pack(anchor="w", pady=(px(10), 0))
+
+        # metrics
+        m = tk.Frame(rightc, bg=BG)
+        m.pack(fill="x")
+        self.metrics = {}
+        for i, (key, name) in enumerate((("phones", "Phones"), ("presses", "Presses"), ("uptime", "Running for"))):
+            m.columnconfigure(i, weight=1, uniform="m")
+            mc = Card(m, pad=12, radius=12)
+            mc.grid(row=0, column=i, sticky="ew", padx=(0 if i == 0 else px(5), 0 if i == 2 else px(5)))
+            self.label(mc.inner, name, 8, SUB).pack(anchor="w")
+            self.metrics[key] = self.label(mc.inner, "0", 16, INK, bold=True)
+            self.metrics[key].pack(anchor="w")
 
         # settings
-        c2 = self.card(r)
-        inner2 = tk.Frame(c2, bg=CARD)
-        inner2.pack(fill="x", padx=10, pady=8)
+        sc = Card(rightc, pad=16)
+        sc.pack(fill="x", pady=(px(12), 0))
+        si = sc.inner
+        self.eyebrow(si, "Settings").pack(anchor="w", pady=(0, px(4)))
         self.test_var = tk.BooleanVar(value=self.settings.get("test") == "1")
-        self.check(inner2, "Test mode (log presses, don't press keys)", self.test_var, self.toggle_test).pack(fill="x")
+        self.setting(si, "Test mode", "Log presses without pressing keys", self.test_var, self.toggle_test)
         if sys.platform == "win32":
             self.boot_var = tk.BooleanVar(value=os.path.exists(startup_link()))
-            self.check(inner2, "Start when Windows starts (minimized)", self.boot_var, self.toggle_boot).pack(fill="x")
-            link = tk.Label(inner2, text="Create desktop shortcut", bg=CARD, fg=ACCENT, cursor="hand2",
-                            font=(FONT, 10, "underline"))
-            link.pack(anchor="w", padx=4, pady=(4, 2))
-            link.bind("<Button-1>", lambda e: self.desktop_shortcut())
+            self.boot_toggle = self.setting(si, "Start with Windows", "Opens minimized when you sign in", self.boot_var,
+                         self.toggle_boot)
+        if sys.platform == "win32" and not getattr(sys, "frozen", False):  # the installer makes these
+            self.setting(si, "Desktop shortcut", "Put Phone Deck on your desktop", None, None,
+                         button=("Create", self.desktop_shortcut))
+        br = tk.Frame(si, bg=CARD)
+        br.pack(fill="x", pady=(px(10), 0))
+        self.toggle_btn = self.button(br, "Stop server", self.toggle, small=True)
+        self.toggle_btn.pack(side="left")
+        self.button(br, "New key", self.new_key, small=True).pack(side="left", padx=(px(6), 0))
+        self.button(br, "Open folder", lambda: open_path(pd.DATA), small=True).pack(side="left", padx=(px(6), 0))
 
         # Claude Code
-        c3 = self.card(r)
-        inner3 = tk.Frame(c3, bg=CARD)
-        inner3.pack(fill="x", padx=14, pady=10)
-        self.label(inner3, "CLAUDE CODE", 8, SUB, bold=True).pack(anchor="w")
-        self.label(inner3, "Buzz the phone when Claude Code finishes or needs you.", 10,
-                   wraplength=400, justify="left").pack(anchor="w", pady=(4, 8))
-        row3 = tk.Frame(inner3, bg=CARD)
-        row3.pack(fill="x")
-        self.button(row3, "Add to Claude Code", self.add_claude_hooks, primary=True).pack(side="left")
-        self.button(row3, "Copy hook", self.copy_hooks).pack(side="left", padx=6)
-        self.button(row3, "Test buzz", self.test_buzz).pack(side="left")
+        cc = Card(rightc, pad=16)
+        cc.pack(fill="x", pady=(px(12), 0))
+        cci = cc.inner
+        self.eyebrow(cci, "Claude Code").pack(anchor="w")
+        self.wrapping(cci, "Buzz the phone when Claude Code finishes a task or needs your answer.", 10,
+                      INK).pack(fill="x", pady=(px(4), px(10)))
+        cr = tk.Frame(cci, bg=CARD)
+        cr.pack(fill="x")
+        self.button(cr, "Add to Claude Code", self.add_claude_hooks, primary=True, small=True).pack(side="left")
+        self.button(cr, "Copy hook", self.copy_hooks, small=True).pack(side="left", padx=(px(6), 0))
+        self.button(cr, "Test buzz", self.test_buzz, small=True).pack(side="left", padx=(px(6), 0))
 
         # activity
-        self.label(r, "ACTIVITY", 8, SUB, bold=True).pack(anchor="w", padx=18)
-        logf = tk.Frame(r, bg=CARD, highlightbackground=EDGE, highlightthickness=1)
-        logf.pack(fill="both", expand=True, padx=16, pady=(4, 8))
-        self.log = tk.Text(logf, bg=CARD, fg=INK, bd=0, highlightthickness=0, font=(MONO, 9), wrap="word",
-                           padx=10, pady=8, state="disabled", height=8)
+        ac = Card(rightc, pad=14, expand=True)
+        ac.pack(fill="both", expand=True, pady=(px(12), 0))
+        ai = ac.inner
+        self.eyebrow(ai, "Activity").pack(anchor="w", padx=(px(2), 0))
+        self.log = tk.Text(ai, bg=CARD, fg=INK, bd=0, highlightthickness=0, font=(FONT, 9), wrap="word",
+                           padx=px(2), pady=px(6), state="disabled", height=4, spacing1=px(2), spacing3=px(2),
+                           cursor="arrow")
         self.log.pack(fill="both", expand=True)
+        self.log.tag_config("time", foreground=MUTED, font=(MONO, 8))
         self.log.tag_config("ok", foreground=GOOD)
-        self.log.tag_config("bad", foreground=BAD)
+        self.log.tag_config("bad", foreground="#ff8a8d")
         self.log.tag_config("dim", foreground=SUB)
-        self.label(r, "Phone can't connect? Same Wi-Fi, and allow Phone Deck / Python through "
-                      "Windows Firewall on Private networks.", 8, SUB, wraplength=420, justify="left"
-                   ).pack(anchor="w", padx=18, pady=(0, 12))
+
+
+    def field(self, parent, col, name, color, on_click):
+        """A clickable tile showing a value (address or key); click copies it."""
+        f = Card(parent, fill=FIELD, outline="#1d242d", pad=12, radius=12)
+        f.grid(row=0, column=col, sticky="ew", padx=(0, px(6)) if col == 0 else (px(6), 0))
+        top = tk.Frame(f.inner, bg=FIELD)
+        top.pack(fill="x")
+        name_lbl = self.label(top, name.upper(), 8, SUB, bold=True)
+        name_lbl.pack(side="left")
+        hint = self.label(top, "Click to copy", 8, FIELD)
+        hint.pack(side="right")
+        val = self.label(f.inner, "...", 17, color, font=MONO)
+        val.pack(anchor="w", pady=(px(4), 0))
+
+        def enter(_e):
+            f.fill = "#121820"
+            f._draw()
+            for w in (f.inner, top, name_lbl, val):
+                w.configure(bg="#121820")
+            hint.configure(bg="#121820", fg=MUTED)
+
+        def leave(_e):
+            if f.winfo_containing(*f.winfo_pointerxy()) in (f, f.inner, top, name_lbl, val, hint):
+                return
+            f.fill = FIELD
+            f._draw()
+            for w in (f.inner, top, name_lbl, val):
+                w.configure(bg=FIELD)
+            hint.configure(bg=FIELD, fg=FIELD, text="Click to copy")
+
+        def click(_e):
+            if on_click():
+                hint.configure(text="Copied \u2713", fg=GOOD)
+                f.after(1400, lambda: hint.configure(text="Click to copy", fg=MUTED if f.fill != FIELD else FIELD))
+
+        for w in (f, f.inner, top, name_lbl, val, hint):
+            w.configure(cursor="hand2")
+            w.bind("<Enter>", enter)
+            w.bind("<Leave>", leave)
+            w.bind("<Button-1>", click)
+        return val
+
+    def setting(self, parent, title, desc, var, cmd, button=None):
+        row = tk.Frame(parent, bg=CARD)
+        row.pack(fill="x", pady=px(6))
+        text = tk.Frame(row, bg=CARD)
+        text.pack(side="left", fill="x", expand=True)
+        self.label(text, title, 10, INK, bold=True).pack(anchor="w")
+        self.label(text, desc, 9, SUB).pack(anchor="w")
+        if button:
+            t = self.button(row, button[0], button[1], small=True)
+        else:
+            t = Toggle(row, var, cmd)
+        t.pack(side="right")
+        return t
+
+    # -- deck preview
+    def load_preview(self, force=False):
+        try:
+            m = os.path.getmtime(pd.CONFIG)
+        except OSError:
+            m = None
+        if not force and m == self.deck_mtime:
+            return
+        self.deck_mtime = m
+        deck, err = pd.load_deck()
+        if deck is None:
+            self.deck = None
+            self.preview.show([], err)
+            self.draw_tabs()
+            return
+        self.deck = pd.public_deck(deck)
+        self.page = min(self.page, max(0, len(self.deck["pages"]) - 1))
+        self.show_page(self.page)
+
+    def show_page(self, i):
+        self.page = i
+        pages = self.deck["pages"] if self.deck else []
+        self.preview.show(pages[i]["buttons"] if pages else [], "" if pages else "deck.json has no pages.")
+        self.draw_tabs()
+
+    def draw_tabs(self):
+        for w in self.tabs.winfo_children():
+            w.destroy()
+        pages = self.deck["pages"] if self.deck else []
+        for i, p in enumerate(pages):
+            Btn(self.tabs, p["name"], lambda i=i: self.show_page(i), "tab-on" if i == self.page else "tab",
+                small=True).pack(side="left", padx=(0, px(4)))
+
+    def flash_press(self, label, ok):
+        if not self.deck:
+            return
+        for pi, p in enumerate(self.deck["pages"]):
+            for bi, b in enumerate(p["buttons"]):
+                if b["label"] == label:
+                    if pi != self.page:
+                        self.show_page(pi)
+                    self.preview.flash(bi, ok)
+                    return
 
     # -- logging
     def write(self, text, tag=None):
         self.log.configure(state="normal")
+        self.log.insert("end", time.strftime("%H:%M  "), "time")
         self.log.insert("end", text + "\n", tag)
         lines = int(self.log.index("end-1c").split(".")[0])
         if lines > 300:
@@ -249,24 +678,43 @@ class App:
         self.log.configure(state="disabled")
 
     def set_status(self, text, color):
-        self.status.configure(text=text)
-        self.dot.itemconfigure(self.dot_id, fill=color)
+        self.pill.set(text, color)
 
     def refresh_status(self):
+        self.metrics["phones"].configure(text=str(self.clients))
         if not self.server:
             self.set_status("Stopped", SUB)
             return
         n = self.clients
-        phones = "no phones connected" if n == 0 else f"{n} phone{'s' if n != 1 else ''} connected"
-        mode = " (test mode)" if self.server.test else ""
-        self.set_status(f"Running{mode} \u00b7 {phones}", GOOD if n else ACCENT)
+        if n:
+            text = f"{n} phone{'s' if n != 1 else ''} connected"
+        else:
+            text = "Waiting for a phone"
+        if self.server.test:
+            text += " \u00b7 test mode"
+        self.set_status(text, GOOD if n else (WARN if self.server.test else ACCENT))
+
+    def tick(self):
+        """Once a second: uptime, and pick up deck.json edits for the preview."""
+        if self.started_at:
+            secs = int(time.time() - self.started_at)
+            h, rem = divmod(secs, 3600)
+            text = f"{h}h {rem // 60}m" if h else (f"{rem // 60}m" if secs >= 60 else f"{secs}s")
+        else:
+            text = "\u2013"
+        self.metrics["uptime"].configure(text=text)
+        self.load_preview()
+        self.root.after(1000, self.tick)
 
     def refresh_link(self):
         if not self.server:
             return
-        self.ip_lbl.configure(text=pd.lan_ip() + ("" if self.server.port == pd.DEFAULT_PORT else f":{self.server.port}"))
+        self.ip_lbl.configure(text=self.address())
         self.key_lbl.configure(text=self.server.key)
         self.url_lbl.configure(text=self.server.url)
+
+    def address(self):
+        return pd.lan_ip() + ("" if self.server.port == pd.DEFAULT_PORT else f":{self.server.port}")
 
     # -- server lifecycle
     def boot(self):
@@ -306,14 +754,16 @@ class App:
                 pass
         win.attributes("-topmost", True)
         body = tk.Frame(win, bg=BG)
-        body.pack(fill="both", expand=True, padx=20, pady=18)
-        self.label(body, f"Phone Deck v{rel['version']} is out", 15, bold=True).pack(anchor="w")
-        self.label(body, f"You have v{pd.VERSION}.", 10, SUB).pack(anchor="w", pady=(2, 10))
-        notes = rel["notes"]
+        body.pack(fill="both", expand=True, padx=px(22), pady=px(20))
+        self.eyebrow(body, "Update available").pack(anchor="w")
+        self.label(body, f"Phone Deck v{rel['version']} is out", 15, bold=True).pack(anchor="w", pady=(px(2), 0))
+        self.label(body, f"You have v{pd.VERSION}. Your buttons, key and settings stay as they are.", 9,
+                   SUB).pack(anchor="w", pady=(px(2), px(12)))
+        notes = clean_notes(rel["notes"])
         if notes:
-            if len(notes) > 700:
-                notes = notes[:700].rsplit("\n", 1)[0] + "\n..."
-            self.label(body, notes.replace("**", ""), 9, INK, wraplength=380, justify="left").pack(anchor="w", pady=(0, 12))
+            box = Card(body, fill=CARD, pad=14, radius=12, fit_width=True)
+            box.pack(fill="x", pady=(0, px(16)))
+            self.label(box.inner, notes, 9, INK, wraplength=px(380), justify="left").pack(anchor="w")
         row = tk.Frame(body, bg=BG)
         row.pack(fill="x")
 
@@ -331,8 +781,8 @@ class App:
             win.destroy()
 
         self.button(row, "Update now" if updater.can_self_update() else "Download", now, primary=True).pack(side="left")
-        self.button(row, "Later", later).pack(side="left", padx=6)
-        self.button(row, "Skip this version", skip).pack(side="left")
+        self.button(row, "Later", later).pack(side="left", padx=(px(8), 0))
+        self.button(row, "Skip this version", skip, kind="quiet").pack(side="right")
         win.protocol("WM_DELETE_WINDOW", later)
         win.update_idletasks()
         x = self.root.winfo_rootx() + 30 if self.root.state() != "iconic" else 200
@@ -393,7 +843,8 @@ class App:
             return
         self.server.start()
         self.clients = 0
-        self.toggle_btn.configure(text="Stop")
+        self.started_at = time.time()
+        self.toggle_btn.set_text("Stop server")
         self.refresh_link()
         self.refresh_status()
 
@@ -402,7 +853,8 @@ class App:
             s, self.server = self.server, None
             s.stop()
         self.clients = 0
-        self.toggle_btn.configure(text="Start")
+        self.started_at = None
+        self.toggle_btn.set_text("Start server")
         self.refresh_status()
 
     def toggle(self):
@@ -422,13 +874,17 @@ class App:
                     self.clients = data
                     self.refresh_status()
                 elif kind == "press":
+                    self.presses += 1
+                    self.metrics["presses"].configure(text=str(self.presses))
+                    self.flash_press(data["label"], data["ok"])
                     if data["ok"]:
                         self.write(f"\u2713 {data['label']}", "ok")
                     else:
                         self.write(f"\u2717 {data['label']}: {data['error']}", "bad")
                 elif kind == "stopped" and data:
                     self.server = None
-                    self.toggle_btn.configure(text="Start")
+                    self.started_at = None
+                    self.toggle_btn.set_text("Start server")
                     self.set_status("Stopped", BAD)
                     self.write(data, "bad")
                 elif kind == "update":
@@ -460,11 +916,20 @@ class App:
         self.root.after(100, self.poll)
 
     # -- buttons
+    def copy(self, text, what):
+        self.root.clipboard_clear()
+        self.root.clipboard_append(text)
+        self.write(f"{what} copied", "dim")
+        return True
+
     def copy_link(self):
-        if self.server:
-            self.root.clipboard_clear()
-            self.root.clipboard_append(self.server.url)
-            self.write("Link copied", "dim")
+        return bool(self.server) and self.copy(self.server.url, "Link")
+
+    def copy_ip(self):
+        return bool(self.server) and self.copy(self.address(), "PC address")
+
+    def copy_key(self):
+        return bool(self.server) and self.copy(self.server.key, "Key")
 
     def edit_deck(self):
         pd.load_deck()  # make sure it exists
@@ -516,6 +981,7 @@ class App:
                 self.write("Removed from Windows startup.", "dim")
         except Exception as e:
             self.boot_var.set(os.path.exists(startup_link()))
+            self.boot_toggle.sync()
             messagebox.showerror(APP_NAME, f"Couldn't change startup: {e}")
 
     def add_claude_hooks(self):
@@ -565,7 +1031,27 @@ class App:
         self.root.destroy()
 
 
+def dark_title_bar(root):
+    """Windows 10/11: dark title bar to match the window (Windows 11 also takes its color)."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        root.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(root.winfo_id())
+        dwm = ctypes.windll.dwmapi
+        on = ctypes.c_int(1)
+        if dwm.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(on), 4) != 0:  # DWMWA_USE_IMMERSIVE_DARK_MODE
+            dwm.DwmSetWindowAttribute(hwnd, 19, ctypes.byref(on), 4)  # older Windows 10 builds
+        r, g, b = (int(BG[i:i + 2], 16) for i in (1, 3, 5))
+        color = ctypes.c_int(r | (g << 8) | (b << 16))
+        dwm.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(color), 4)  # DWMWA_CAPTION_COLOR
+    except Exception:
+        pass
+
+
 def main():
+    global S
     if sys.platform == "win32":
         try:  # crisp text on high-DPI screens
             import ctypes
@@ -573,6 +1059,7 @@ def main():
         except Exception:
             pass
     root = tk.Tk()
+    S = max(1.0, root.winfo_fpixels("1i") / 96)
     App(root)
     root.mainloop()
 
