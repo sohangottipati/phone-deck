@@ -66,11 +66,14 @@ def release_info(data):
     }
 
 
-def check(skip_version=None):
-    """The release to offer, or None (up to date, skipped, still building, offline...)."""
+def check(skip_version=None, raise_errors=False):
+    """The release to offer, or None (up to date, skipped, still building, offline...).
+    raise_errors=True lets a failed check (offline, GitHub down) raise instead of looking up to date."""
     try:
         rel = latest_release()
     except Exception:
+        if raise_errors:
+            raise
         return None
     if not rel or not is_newer(rel["version"]):
         return None

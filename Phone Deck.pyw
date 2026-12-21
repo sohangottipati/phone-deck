@@ -170,6 +170,103 @@ def round_rect(canvas, x1, y1, x2, y2, r, **kw):
     return canvas.create_polygon(pts, **kw)
 
 
+# ---------------------------------------------------------------- motion
+# Every animation in the window uses these. Durations in ms.
+FRAME = 16
+DUR_HOVER = 150      # hover color, press shrink
+DUR_STATUS = 150     # status badge color
+DUR_TOGGLE = 200     # switch knob moving in place
+DUR_FLASH = 260      # a deck button fading back after a press
+DUR_POPUP_IN = 200   # update popup fading in
+DUR_POPUP_OUT = 150  # ...and out: shorter and quieter
+PRESS_SCALE = 0.96
+EASE = (0.25, 0.1, 0.25, 1)
+EASE_OUT = (0.32, 0.72, 0, 1)
+EASE_IN = (0.55, 0, 1, 0.45)
+EASE_IN_OUT = (0.77, 0, 0.175, 1)
+MOTION = True  # set in main(): off when Windows' "Animation effects" setting is off
+
+
+def bezier(curve, t):
+    """CSS cubic-bezier(x1, y1, x2, y2) at time fraction t."""
+    x1, y1, x2, y2 = curve
+    if t <= 0 or t >= 1:
+        return min(1.0, max(0.0, t))
+
+    def axis(a, b, s):
+        return 3 * (1 - s) ** 2 * s * a + 3 * (1 - s) * s * s * b + s ** 3
+
+    lo, hi, s = 0.0, 1.0, t
+    for _ in range(20):  # bisection: x(s) is monotonic
+        if axis(x1, x2, s) < t:
+            lo = s
+        else:
+            hi = s
+        s = (lo + hi) / 2
+    return axis(y1, y2, s)
+
+
+def motion_enabled():
+    """False when the person turned animations off (Windows: Settings > Accessibility > Animation effects)."""
+    if os.environ.get("PHONEDECK_REDUCED_MOTION") == "1":
+        return False
+    if sys.platform != "win32":
+        return True
+    try:
+        import ctypes
+        on = ctypes.c_int(1)
+        ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(on), 0)  # SPI_GETCLIENTAREAANIMATION
+        return bool(on.value)
+    except Exception:
+        return True
+
+
+class Tween:
+    """One animated number. to() can be called mid-animation: it carries on from where it is."""
+
+    def __init__(self, widget, value, on_frame):
+        self.widget, self.value, self.on_frame, self.job = widget, float(value), on_frame, None
+
+    def cancel(self):
+        if self.job:
+            try:
+                self.widget.after_cancel(self.job)
+            except tk.TclError:
+                pass
+            self.job = None
+
+    def set(self, value):
+        self.cancel()
+        self.value = float(value)
+        self.on_frame(self.value)
+
+    def to(self, goal, dur, curve, done=None):
+        self.cancel()
+        start = self.value
+        if not MOTION or dur <= 0 or start == goal:
+            self.set(goal)
+            if done:
+                done()
+            return
+        t0 = time.perf_counter()
+
+        def step():
+            f = min(1.0, (time.perf_counter() - t0) * 1000 / dur)
+            self.value = start + (goal - start) * bezier(curve, f)
+            try:
+                self.on_frame(self.value)
+            except tk.TclError:  # widget destroyed mid-animation
+                self.job = None
+                return
+            if f < 1:
+                self.job = self.widget.after(FRAME, step)
+            else:
+                self.job = None
+                if done:
+                    done()
+        step()
+
+
 class Card(tk.Canvas):
     """A rounded panel. Put widgets in .inner. expand=True fills the height it's given."""
 
@@ -221,42 +318,46 @@ class Btn(tk.Canvas):
     def __init__(self, parent, text, cmd, kind="ghost", small=False):
         self.bgc = parent["bg"]
         self.font = tkfont.Font(family=SEMI, size=9 if small else 10)
-        self.small, self.cmd, self.text, self.hover = small, cmd, text, False
+        self.small, self.cmd, self.text, self.kind = small, cmd, text, kind
+        self.enabled = True
         super().__init__(parent, bg=self.bgc, highlightthickness=0, bd=0, cursor="hand2",
-                         height=px(28 if small else 36))
-        self.set_kind(kind, redraw=False)
+                         height=px(32 if small else 36))
+        self.hov = Tween(self, 0, lambda v: self.draw())
+        self.prs = Tween(self, 0, lambda v: self.draw())
         self.set_text(text)
-        self.bind("<Enter>", lambda e: self._hover(True))
-        self.bind("<Leave>", lambda e: self._hover(False))
-        self.bind("<ButtonPress-1>", lambda e: self.move("all", 0, 1))
+        self.bind("<Enter>", lambda e: self.enabled and self.hov.to(1, DUR_HOVER, EASE))
+        self.bind("<Leave>", lambda e: (self.hov.to(0, DUR_HOVER, EASE), self.prs.to(0, DUR_HOVER, EASE_OUT)))
+        self.bind("<ButtonPress-1>", lambda e: self.enabled and self.prs.to(1, DUR_HOVER, EASE_OUT))
         self.bind("<ButtonRelease-1>", self._release)
-
-    def set_kind(self, kind, redraw=True):
-        self.kind = kind
-        if redraw:
-            self.draw()
 
     def set_text(self, text):
         self.text = text
         self.configure(width=self.font.measure(text) + px(22 if self.small else 30))
         self.draw()
 
-    def _hover(self, on):
-        self.hover = on
+    def set_enabled(self, on):
+        self.enabled = on
+        self.configure(cursor="hand2" if on else "arrow")
+        if not on:
+            self.hov.set(0)
+            self.prs.set(0)
         self.draw()
 
     def _release(self, e):
-        self.draw()
-        if 0 <= e.x <= self.winfo_width() and 0 <= e.y <= self.winfo_height() and self.cmd:
+        self.prs.to(0, DUR_HOVER, EASE_OUT)
+        inside = 0 <= e.x <= self.winfo_width() and 0 <= e.y <= self.winfo_height()
+        if inside and self.enabled and self.cmd:
             self.cmd()
 
     def draw(self):
         base, hov, fg = self.STYLES[self.kind]
-        fill = hov if self.hover else (base or self.bgc)
+        fill = mix(base or self.bgc, hov, self.hov.value)
         w, h = int(self["width"]), int(self["height"])
+        dx = w * (1 - PRESS_SCALE) / 2 * self.prs.value
+        dy = h * (1 - PRESS_SCALE) / 2 * self.prs.value
         self.delete("all")
-        round_rect(self, 0, 0, w - 1, h - 1, px(8 if self.small else 10), fill=fill, outline="")
-        self.create_text(w / 2, h / 2, text=self.text, fill=fg, font=self.font)
+        round_rect(self, dx, dy, w - 1 - dx, h - 1 - dy, px(8 if self.small else 10), fill=fill, outline="")
+        self.create_text(w / 2, h / 2, text=self.text, fill=fg if self.enabled else MUTED, font=self.font)
 
 
 class Toggle(tk.Canvas):
@@ -267,62 +368,65 @@ class Toggle(tk.Canvas):
         self.w, self.h = px(40), px(22)
         super().__init__(parent, width=self.w, height=self.h, bg=parent["bg"], highlightthickness=0,
                          bd=0, cursor="hand2")
-        self.pos = 1.0 if var.get() else 0.0
+        self.pos = Tween(self, 1.0 if var.get() else 0.0, lambda v: self.draw())
         self.draw()
         self.bind("<Button-1>", self.flip)
 
     def flip(self, _e=None):
+        # The knob moves on this frame; the work (which can block for a moment, like restarting
+        # the server) runs when it lands. Flipping back mid-way cancels the first run.
         self.var.set(not self.var.get())
-        self.animate()
-        self.cmd()
+        self.sync(done=self.cmd)
 
-    def sync(self):
-        self.animate()
-
-    def animate(self):
-        goal = 1.0 if self.var.get() else 0.0
-        step = 0.25 if goal > self.pos else -0.25
-        if abs(goal - self.pos) <= 0.25:
-            self.pos = goal
-            self.draw()
-            return
-        self.pos += step
-        self.draw()
-        self.after(16, self.animate)
+    def sync(self, done=None):
+        self.pos.to(1.0 if self.var.get() else 0.0, DUR_TOGGLE, EASE_IN_OUT, done=done)
 
     def draw(self):
         self.delete("all")
-        w, h, p = self.w, self.h, px(3)
-        round_rect(self, 0, 0, w - 1, h - 1, h / 2, fill=mix("#2a323d", ACCENT, self.pos), outline="")
+        w, h, p, v = self.w, self.h, px(3), self.pos.value
+        round_rect(self, 0, 0, w - 1, h - 1, h / 2, fill=mix("#2a323d", ACCENT, v), outline="")
         d = h - 2 * p
-        x = p + (w - 2 * p - d) * self.pos
+        x = p + (w - 2 * p - d) * v
         self.create_oval(x, p, x + d, p + d, fill="#ffffff", outline="")
 
 
 class Pill(tk.Canvas):
-    """The status badge: a colored dot and text on a tinted pill."""
+    """The status badge: a colored dot and text on a tinted pill. Color changes fade."""
 
     def __init__(self, parent):
         self.font = tkfont.Font(family=SEMI, size=9)
         super().__init__(parent, bg=parent["bg"], highlightthickness=0, bd=0, height=px(28))
+        self.text, self.old, self.new = "", SUB, SUB
+        self.fade = Tween(self, 1, lambda v: self.draw())
         self.set("Starting...", SUB)
 
     def set(self, text, color):
-        w, h = self.font.measure(text) + px(40), int(self["height"])
-        self.configure(width=w)
+        self.text = text
+        self.configure(width=self.font.measure(text) + px(40))
+        if color != self.new:
+            self.old, self.new = mix(self.old, self.new, self.fade.value), color
+            self.fade.value = 0
+            self.fade.to(1, DUR_STATUS, EASE)
+        else:
+            self.draw()
+
+    def draw(self):
+        color = mix(self.old, self.new, self.fade.value)
+        w, h = int(self["width"]), int(self["height"])
         self.delete("all")
         round_rect(self, 0, 0, w - 1, h - 1, h / 2, fill=mix(color, BG, 0.84), outline=mix(color, BG, 0.65))
         r = px(4)
         self.create_oval(px(14) - r, h / 2 - r, px(14) + r, h / 2 + r, fill=color, outline="")
-        self.create_text(px(26), h / 2, text=text, fill=mix(color, "#ffffff", 0.35), font=self.font, anchor="w")
+        self.create_text(px(26), h / 2, text=self.text, fill=mix(color, "#ffffff", 0.35), font=self.font, anchor="w")
 
 
 class DeckPreview(tk.Canvas):
-    """A live picture of one page of the deck. flash(label) lights a button up."""
+    """A live picture of one page of the deck. flash() lights a button up on the same frame, then fades it back."""
 
     def __init__(self, parent):
         super().__init__(parent, bg=parent["bg"], highlightthickness=0, bd=0)
-        self.buttons, self.lit, self.message = [], set(), ""
+        self.buttons, self.message = [], ""
+        self.glow = {}  # button index -> (Tween, ok)
         self.fonts = [tkfont.Font(family=SEMI, size=n) for n in (10, 9, 8, 7)]
         self.bind("<Configure>", lambda e: self.draw())
 
@@ -335,13 +439,21 @@ class DeckPreview(tk.Canvas):
         return self.fonts[-1]
 
     def show(self, buttons, message=""):
+        for tw, _ in self.glow.values():
+            tw.cancel()
+        self.glow = {}
         self.buttons, self.message = buttons, message
         self.draw()
 
     def flash(self, index, ok=True):
-        self.lit.add((index, ok))
-        self.draw()
-        self.after(320, lambda: (self.lit.discard((index, ok)), self.draw()))
+        old = self.glow.get(index)
+        tw = old[0] if old else Tween(self, 0, lambda v: self.draw())
+        self.glow[index] = (tw, ok)
+        tw.set(1)
+        if MOTION:
+            tw.to(0, DUR_FLASH, EASE_OUT)
+        else:  # animations off: same signal, no fade
+            tw.job = self.after(DUR_FLASH, lambda: tw.set(0))
 
     def draw(self):
         self.delete("all")
@@ -367,11 +479,12 @@ class DeckPreview(tk.Canvas):
             r, c = divmod(i, cols)
             x, y = c * (cw + gap), top + r * (ch + gap)
             color = safe_color(b.get("color"))
-            lit = [ok for (j, ok) in self.lit if j == i]
-            fill = mix(color, "#ffffff", 0.35) if lit else color
+            tw, ok = self.glow.get(i, (None, True))
+            g = tw.value if tw else 0.0
+            fill = mix(color, "#ffffff", 0.35 * g)
             round_rect(self, x, y + px(3), x + cw, y + ch, px(12), fill=mix(color, "#000000", 0.45), outline="")
             round_rect(self, x, y, x + cw, y + ch - px(2), px(12), fill=fill,
-                       outline=("#ffffff" if lit[0] else BAD) if lit else "", width=px(2))
+                       outline=mix(fill, "#ffffff" if ok else BAD, g) if g > 0.02 else "", width=px(2))
             self.create_text(x + cw / 2, y + ch / 2, text=b.get("label", "?"), fill=text_on(fill),
                              font=self.fit_font(b.get("label", "?"), cw - px(14)), width=cw - px(14),
                              justify="center")
@@ -390,6 +503,7 @@ class App:
         self.deck = None
         self.deck_mtime = None
         self.page = 0
+        self.checking, self.checking_shown = False, None
 
         root.title(APP_NAME)
         root.configure(bg=BG)
@@ -548,7 +662,7 @@ class App:
                       INK).pack(fill="x", pady=(px(4), px(10)))
         cr = tk.Frame(cci, bg=CARD)
         cr.pack(fill="x")
-        self.button(cr, "Add to Claude Code", self.add_claude_hooks, primary=True, small=True).pack(side="left")
+        self.button(cr, "Add to Claude Code", self.add_claude_hooks, small=True).pack(side="left")
         self.button(cr, "Copy hook", self.copy_hooks, small=True).pack(side="left", padx=(px(6), 0))
         self.button(cr, "Test buzz", self.test_buzz, small=True).pack(side="left", padx=(px(6), 0))
 
@@ -580,26 +694,36 @@ class App:
         val = self.label(f.inner, "...", 17, color, font=MONO)
         val.pack(anchor="w", pady=(px(4), 0))
 
-        def enter(_e):
-            f.fill = "#121820"
+        copied = [False]
+
+        def paint(v):
+            bg = mix(FIELD, "#121820", v)
+            f.fill = bg
             f._draw()
             for w in (f.inner, top, name_lbl, val):
-                w.configure(bg="#121820")
-            hint.configure(bg="#121820", fg=MUTED)
+                w.configure(bg=bg)
+            hint.configure(bg=bg, fg=GOOD if copied[0] else mix(bg, MUTED, v))
+
+        glow = Tween(f, 0, paint)
+
+        def enter(_e):
+            glow.to(1, DUR_HOVER, EASE)
 
         def leave(_e):
             if f.winfo_containing(*f.winfo_pointerxy()) in (f, f.inner, top, name_lbl, val, hint):
                 return
-            f.fill = FIELD
-            f._draw()
-            for w in (f.inner, top, name_lbl, val):
-                w.configure(bg=FIELD)
-            hint.configure(bg=FIELD, fg=FIELD, text="Click to copy")
+            glow.to(0, DUR_HOVER, EASE)
+
+        def reset_hint():
+            copied[0] = False
+            hint.configure(text="Click to copy")
+            paint(glow.value)
 
         def click(_e):
             if on_click():
+                copied[0] = True
                 hint.configure(text="Copied \u2713", fg=GOOD)
-                f.after(1400, lambda: hint.configure(text="Click to copy", fg=MUTED if f.fill != FIELD else FIELD))
+                f.after(1400, reset_hint)
 
         for w in (f, f.inner, top, name_lbl, val, hint):
             w.configure(cursor="hand2")
@@ -619,6 +743,9 @@ class App:
             t = self.button(row, button[0], button[1], small=True)
         else:
             t = Toggle(row, var, cmd)
+            for w in [row, text, *text.winfo_children()]:  # the whole row is the target, not just the switch
+                w.configure(cursor="hand2")
+                w.bind("<Button-1>", t.flip)
         t.pack(side="right")
         return t
 
@@ -731,15 +858,48 @@ class App:
 
     # -- updates
     def check_updates(self, manual=False):
+        if manual:
+            if self.checking:
+                return
+            # "Checking..." only if the answer takes over 300ms, then held at least 500ms
+            self.checking, self.checking_shown = True, None
+            self.upd_btn.set_enabled(False)
+            self.root.after(300, self._show_checking)
+
         def work():
             updater.cleanup_installers()
             skip = None if manual else self.settings.get("skip_version")
-            rel = updater.check(skip_version=skip)
+            try:
+                rel = updater.check(skip_version=skip, raise_errors=manual)
+            except Exception as e:
+                self.events.put(("checkfail", str(e)))
+                return
             if rel:
                 self.events.put(("update", rel))
             elif manual:
                 self.events.put(("uptodate", None))
         threading.Thread(target=work, daemon=True).start()
+
+    def _show_checking(self):
+        if self.checking:
+            self.checking_shown = time.time()
+            self.upd_btn.set_text("Checking...")
+
+    def end_check(self, answer=None):
+        """Finish a manual check: show the answer on the button itself for 2s."""
+        if not self.checking:
+            return
+        wait = 0 if self.checking_shown is None else max(0, int(500 - (time.time() - self.checking_shown) * 1000))
+
+        def finish():
+            self.checking = False
+            self.upd_btn.set_enabled(True)
+            if answer:
+                self.upd_btn.set_text(answer)
+                self.root.after(2000, lambda: self.checking or self.upd_btn.set_text("Check for updates"))
+            else:
+                self.upd_btn.set_text("Check for updates")
+        self.root.after(wait, finish)
 
     def offer_update(self, rel):
         """The update popup: Update now / Later / Skip this version."""
@@ -753,6 +913,7 @@ class App:
             except tk.TclError:
                 pass
         win.attributes("-topmost", True)
+        win.attributes("-alpha", 0.0 if MOTION else 1.0)
         body = tk.Frame(win, bg=BG)
         body.pack(fill="both", expand=True, padx=px(22), pady=px(20))
         self.eyebrow(body, "Update available").pack(anchor="w")
@@ -767,28 +928,43 @@ class App:
         row = tk.Frame(body, bg=BG)
         row.pack(fill="x")
 
+        fade = Tween(win, 0, lambda v: win.attributes("-alpha", v))
+
+        def close():
+            for b in buttons:  # inert while it fades out
+                b.set_enabled(False)
+            win.unbind("<Escape>")
+            fade.to(0, DUR_POPUP_OUT, EASE_IN, done=win.destroy)
+
         def now():
-            win.destroy()
+            close()
             self.update_now(rel)
 
         def later():
-            win.destroy()
+            close()
 
         def skip():
             self.settings["skip_version"] = rel["version"]
             save_settings(self.settings)
             self.write(f"Skipped v{rel['version']}. 'Check for updates' still offers it.", "dim")
-            win.destroy()
+            close()
 
-        self.button(row, "Update now" if updater.can_self_update() else "Download", now, primary=True).pack(side="left")
-        self.button(row, "Later", later).pack(side="left", padx=(px(8), 0))
-        self.button(row, "Skip this version", skip, kind="quiet").pack(side="right")
+        buttons = [self.button(row, "Update now" if updater.can_self_update() else "Download", now, primary=True),
+                   self.button(row, "Later", later),
+                   self.button(row, "Skip this version", skip, kind="quiet")]
+        buttons[0].pack(side="left")
+        buttons[1].pack(side="left", padx=(px(8), 0))
+        buttons[2].pack(side="right")
         win.protocol("WM_DELETE_WINDOW", later)
+        win.bind("<Escape>", lambda e: later())
+        win.bind("<Return>", lambda e: now())
         win.update_idletasks()
         x = self.root.winfo_rootx() + 30 if self.root.state() != "iconic" else 200
         y = self.root.winfo_rooty() + 80 if self.root.state() != "iconic" else 200
         win.geometry(f"+{x}+{y}")
-        win.after(800, lambda: win.attributes("-topmost", False))
+        win.focus_force()
+        fade.to(1, DUR_POPUP_IN, EASE_OUT)
+        win.after(800, lambda: win.winfo_exists() and win.attributes("-topmost", False))
 
     def update_now(self, rel):
         if not updater.can_self_update():  # running from source: send them to the download page
@@ -888,9 +1064,14 @@ class App:
                     self.set_status("Stopped", BAD)
                     self.write(data, "bad")
                 elif kind == "update":
+                    self.end_check()
                     self.offer_update(data)
                 elif kind == "uptodate":
+                    self.end_check("Up to date \u2713")
                     self.write(f"Phone Deck v{pd.VERSION} is the latest version.", "dim")
+                elif kind == "checkfail":
+                    self.end_check("Couldn't check")
+                    self.write(f"Couldn't check for updates: {data}", "bad")
                 elif kind == "upd_progress":
                     rel, f = data
                     self.set_status(f"Downloading v{rel['version']}... {int(f * 100)}%", ACCENT)
@@ -945,7 +1126,8 @@ class App:
     def new_key(self):
         if not self.server:
             return
-        if messagebox.askyesno(APP_NAME, "Make a new key? Phones using the old link will need the new one."):
+        if messagebox.askyesno(APP_NAME, "Make a new key? Phones using the old link will need the new one.",
+                               default=messagebox.NO):
             self.server.new_key()
             self.refresh_link()
             self.write("New key made. Enter it on the phone.", "dim")
@@ -1051,7 +1233,7 @@ def dark_title_bar(root):
 
 
 def main():
-    global S
+    global S, MOTION
     if sys.platform == "win32":
         try:  # crisp text on high-DPI screens
             import ctypes
@@ -1060,6 +1242,7 @@ def main():
             pass
     root = tk.Tk()
     S = max(1.0, root.winfo_fpixels("1i") / 96)
+    MOTION = motion_enabled()
     App(root)
     root.mainloop()
 

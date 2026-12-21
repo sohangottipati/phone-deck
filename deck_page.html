@@ -475,9 +475,20 @@ body.narrow #clock{padding:0 4px}
     attention: [400, 200, 400],
     info: [200]
   };
+  // Older Android browsers only have the prefixed versions.
+  var vibrateFn = navigator.vibrate || navigator.webkitVibrate || navigator.mozVibrate || navigator.msVibrate;
+  var toldNoBuzz = false;
   function buzz(name) {
-    if (!navigator.vibrate) return;
-    try { navigator.vibrate(BUZZ[name] || BUZZ.info); } catch (e) {}
+    var ok = false;
+    if (vibrateFn) {
+      try { ok = vibrateFn.call(navigator, BUZZ[name] || BUZZ.info) !== false; } catch (e) {}
+    }
+    if (!ok && !toldNoBuzz && !DEMO) {
+      // say it once, so a silent phone isn't a mystery
+      toldNoBuzz = true;
+      toast(vibrateFn ? 'The browser blocked vibration. Tap the deck once, and check vibration is on in the phone settings.'
+                      : "This browser can't vibrate. Chrome or Firefox on the phone can.");
+    }
   }
 
   var noteTimer = null;
