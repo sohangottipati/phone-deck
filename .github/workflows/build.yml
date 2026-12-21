@@ -1,0 +1,55 @@
+name: Build PhoneDeck.exe
+
+# Every push builds the exe (download it from the run's Artifacts).
+# Pushing a tag like v1.2.0 also publishes it as a GitHub Release, which is
+# what the download button on sohan.website/deck/download points to:
+#   https://github.com/sohangottipati/phone-deck/releases/latest/download/PhoneDeck.exe
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install pyinstaller -r requirements.txt
+      - name: Smoke test the server
+        shell: pwsh
+        run: |
+          $p = Start-Process python -ArgumentList 'phone_deck.py','--test','--port','8799' -PassThru -WindowStyle Hidden
+          Start-Sleep 4
+          $k = (Get-Content deck_key.txt).Trim()
+          $r = Invoke-WebRequest "http://127.0.0.1:8799/?k=$k" -UseBasicParsing
+          $n = Invoke-WebRequest "http://127.0.0.1:8799/notify" -Method Post -Body "ci" -UseBasicParsing
+          Stop-Process $p.Id
+          if ($r.StatusCode -ne 200 -or $r.Content -notmatch 'Phone Deck') { throw 'server did not serve the deck page' }
+          if ($n.Content -notmatch 'phones') { throw '/notify did not answer' }
+          Remove-Item deck.json, deck_key.txt
+      - run: >
+          python -m PyInstaller --noconfirm --onefile --windowed --name PhoneDeck --icon icon.ico
+          --add-data "deck_page.html;." --add-data "icon.ico;."
+          --hidden-import pynput.keyboard._win32 --hidden-import pynput.mouse._win32
+          "Phone Deck.pyw"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhoneDeck-windows
+          path: dist/PhoneDeck.exe
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" dist/PhoneDeck.exe `
+            --title "Phone Deck ${{ github.ref_name }}" `
+            --notes "Download **PhoneDeck.exe** below and double-click it. Setup steps: https://sohan.website/deck/download"

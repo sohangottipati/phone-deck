@@ -1,0 +1,195 @@
+{
+  "pages": [
+    {
+      "name": "Main",
+      "buttons": [
+        {
+          "label": "Mute Mic",
+          "color": "#c0392b",
+          "action": {
+            "type": "hotkey",
+            "keys": "ctrl+shift+m"
+          }
+        },
+        {
+          "label": "Deafen",
+          "color": "#8e44ad",
+          "action": {
+            "type": "hotkey",
+            "keys": "ctrl+shift+d"
+          }
+        },
+        {
+          "label": "Screenshot",
+          "color": "#2980b9",
+          "action": {
+            "type": "hotkey",
+            "keys": "win+shift+s"
+          }
+        },
+        {
+          "label": "Prev",
+          "color": "#27ae60",
+          "action": {
+            "type": "media",
+            "key": "prev"
+          }
+        },
+        {
+          "label": "Play / Pause",
+          "color": "#27ae60",
+          "action": {
+            "type": "media",
+            "key": "play_pause"
+          }
+        },
+        {
+          "label": "Next",
+          "color": "#27ae60",
+          "action": {
+            "type": "media",
+            "key": "next"
+          }
+        },
+        {
+          "label": "Vol -",
+          "color": "#16a085",
+          "action": {
+            "type": "media",
+            "key": "vol_down"
+          }
+        },
+        {
+          "label": "Mute",
+          "color": "#16a085",
+          "action": {
+            "type": "media",
+            "key": "mute"
+          }
+        },
+        {
+          "label": "Vol +",
+          "color": "#16a085",
+          "action": {
+            "type": "media",
+            "key": "vol_up"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Apps",
+      "buttons": [
+        {
+          "label": "Spotify",
+          "color": "#1db954",
+          "action": {
+            "type": "open",
+            "target": "spotify:"
+          }
+        },
+        {
+          "label": "Discord",
+          "color": "#5865f2",
+          "action": {
+            "type": "open",
+            "target": "discord:"
+          }
+        },
+        {
+          "label": "YouTube",
+          "color": "#e62117",
+          "action": {
+            "type": "open",
+            "target": "https://youtube.com"
+          }
+        },
+        {
+          "label": "Calculator",
+          "color": "#4b5563",
+          "action": {
+            "type": "run",
+            "cmd": "calc"
+          }
+        },
+        {
+          "label": "Task Manager",
+          "color": "#4b5563",
+          "action": {
+            "type": "hotkey",
+            "keys": "ctrl+shift+esc"
+          }
+        },
+        {
+          "label": "Show Desktop",
+          "color": "#4b5563",
+          "action": {
+            "type": "hotkey",
+            "keys": "win+d"
+          }
+        },
+        {
+          "label": "Claude",
+          "color": "#d97757",
+          "action": {
+            "type": "open",
+            "target": "https://claude.ai"
+          }
+        },
+        {
+          "label": "Downloads",
+          "color": "#4b5563",
+          "action": {
+            "type": "open",
+            "target": "~/Downloads"
+          }
+        },
+        {
+          "label": "Lock PC",
+          "color": "#7f1d1d",
+          "action": {
+            "type": "run",
+            "cmd": "rundll32.exe user32.dll,LockWorkStation"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Chat",
+      "buttons": [
+        {
+          "label": "gg",
+          "color": "#34495e",
+          "action": {
+            "type": "text",
+            "text": "gg"
+          }
+        },
+        {
+          "label": "brb",
+          "color": "#34495e",
+          "action": {
+            "type": "text",
+            "text": "brb"
+          }
+        },
+        {
+          "label": "Copy",
+          "color": "#2c3e50",
+          "action": {
+            "type": "hotkey",
+            "keys": "ctrl+c"
+          }
+        },
+        {
+          "label": "Paste",
+          "color": "#2c3e50",
+          "action": {
+            "type": "hotkey",
+            "keys": "ctrl+v"
+          }
+        }
+      ]
+    }
+  ]
+}

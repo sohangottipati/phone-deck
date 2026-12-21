@@ -1,0 +1,142 @@
+# Phone Deck
+
+Turn an old Android phone into a Stream Deck for your Windows PC, over Wi-Fi. Nothing gets installed on the phone: the PC serves a web page and the phone's browser shows it. It was built for an LG-H345 on Android 5.1.1 with its stock browser, so it should run on almost any phone.
+
+![Buttons, the "Claude Code is done" banner and the Stats tab](docs/phone.png)
+
+- **Buttons** for hotkeys, media keys, apps, websites, commands and typed text. They fill the whole screen, in portrait or landscape.
+- **Feel it:** one short buzz when an action works, a rough double buzz when it fails.
+- **"Claude Code is done" buzz:** the phone buzzes and shows a banner when Claude Code finishes a task or needs your answer.
+- **Stats tab:** CPU and GPU load and temperature, RAM, VRAM, disk and network, with live graphs.
+- **Live config:** edit `deck.json`, save, and every phone updates.
+
+Try the demo in your browser: [sohan.website/deck/demo](https://sohan.website/deck/demo).
+
+## Download
+
+**[Download PhoneDeck.exe](https://github.com/sohangottipati/phone-deck/releases/latest/download/PhoneDeck.exe)** (Windows 10 or 11, no Python needed). Older versions are on the [Releases](https://github.com/sohangottipati/phone-deck/releases) page.
+
+## Set up the PC
+
+1. Put `PhoneDeck.exe` in a folder it can stay in, for example `Documents\PhoneDeck`, and double-click it.
+2. **"Windows protected your PC"?** Click **More info**, then **Run anyway**. The exe isn't code-signed, so Windows SmartScreen warns about it.
+3. **Windows Firewall** asks once: allow it on **Private networks**. Your home Wi-Fi needs to be set to Private in Windows.
+4. The Phone Deck window shows your **PC address** and **key**. Leave it open (or minimized) while you use the deck.
+5. Optional: click **Create desktop shortcut**, and tick **Start when Windows starts** so it's always running.
+
+The exe keeps its files in `%APPDATA%\PhoneDeck`. **Open folder** in the window takes you there.
+
+## Set up the phone
+
+1. Connect the phone to the **same Wi-Fi** as the PC.
+2. In the phone's browser, open **[sohan.website/deck](https://sohan.website/deck)** and enter the PC address and key from the window. The phone remembers them, so next time that page opens the deck by itself.
+   - You can also type the full link from the window (`http://192.168.x.x:8770/?k=...`) straight into the browser and bookmark it.
+3. Tap the big button to go **fullscreen**, and the buttons appear.
+4. Set the phone's screen timeout to the longest option (Settings → Display) and keep it on a charger, so the deck stays on.
+
+## Change the buttons
+
+Click **Edit buttons** in the window. It opens `deck.json` in Notepad. Save it and the phone updates within a second. Each page has a name and a list of buttons; each button has a `label`, a `color`, an optional `icon`, and an `action`:
+
+```json
+{"label": "Mute Mic", "color": "#c0392b", "icon": "mic-off", "action": {"type": "hotkey", "keys": "ctrl+shift+m"}}
+```
+
+| action type | fields | example |
+|---|---|---|
+| `hotkey` | `keys` | `"ctrl+shift+m"`, `"win+d"` |
+| `media` | `key` | `play_pause`, `next`, `prev`, `vol_up`, `vol_down`, `mute` |
+| `open` | `target` | a website, file, folder, or app link like `spotify:` |
+| `run` | `cmd` | `"calc"` |
+| `text` | `text` | `"gg"` |
+| `multi` | `steps`, `delay` | a list of the actions above, run in order |
+
+Key names for hotkeys: `ctrl shift alt win`, `a`–`z`, `0`–`9`, `f1`–`f24`, `esc tab enter space backspace delete home end page_up page_down up down left right print_screen`.
+
+Icons: `mic-off headphones crop prev play-pause next vol-down vol-up mute music chat youtube calculator activity monitor sparkle folder lock message copy paste globe terminal keyboard bolt`. Without an `icon`, one is picked from the action and label.
+
+Buttons are laid out automatically to fill the screen, so you don't set columns. `deck.example.json` is the default deck.
+
+## Buzz when Claude Code is done
+
+If you use [Claude Code](https://claude.com/claude-code) on the same PC, the phone can tell you when it finishes, so you can walk away while it works.
+
+1. In the Phone Deck window, click **Add to Claude Code**. It adds two hooks to `~/.claude/settings.json`: **Stop** (green banner, "ta-da" buzz when a task is done) and **Notification** (orange banner, two long buzzes when Claude Code needs your answer). Your other settings are kept, and the old file is saved as `settings.json.bak`.
+2. Restart Claude Code.
+3. **Test buzz** in the window checks the phone without Claude Code.
+
+Prefer to do it by hand? **Copy hook** copies the settings, or run `python phone_deck.py --claude-hooks`. The hook runs:
+
+```bash
+curl -s -m 3 --data-binary @- http://127.0.0.1:8770/notify || true
+```
+
+Any other script can buzz the phone too. From this PC no key is needed; from another device add `?k=<key>`:
+
+```bash
+curl -X POST "http://127.0.0.1:8770/notify?kind=info&title=Render%20done" -d "video.mp4 is ready"
+```
+
+`kind` is `done`, `attention` or `info`.
+
+## Stats tab
+
+The last tab on the phone shows the PC's stats. The PC only measures them while a phone has the tab open.
+
+- CPU, RAM, disk and network work out of the box.
+- **NVIDIA GPUs** (load, temperature, VRAM, power, fan) work if `nvidia-smi` is available, which it is when the NVIDIA driver is installed.
+- **CPU temperature on Windows** (and AMD or Intel GPU temperature) needs the free [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor), because Windows doesn't give that reading to normal programs:
+  1. Run LibreHardwareMonitor **as administrator**.
+  2. Turn on **Options → Remote Web Server → Run** (port 8085).
+  3. Tick **Options → Run On Windows Startup** so it's always there.
+
+  Without it, the CPU temp tile says "no sensor".
+
+## Troubleshooting
+
+- **The phone can't connect.** Same Wi-Fi? Firewall allowed on Private networks? Is your Wi-Fi set to Private in Windows (Settings → Network → your Wi-Fi → Network profile type)? Is the window showing "Running"?
+- **"Wrong or missing key."** The key in the link doesn't match the window. **New key** makes a fresh one; enter it on the phone.
+- **The PC address changed.** Routers sometimes give the PC a new address. Open sohan.website/deck, tap **Change PC or key**, and enter the new one. Reserving the PC's address in your router stops this.
+- **"Port 8770 is already in use."** Phone Deck is already running, maybe minimized or started with Windows.
+- **A button flashes red.** The phone shows the error. Usually a typo in `deck.json`, like an unknown key name.
+- **No buzz.** The phone only buzzes while its screen is on and the deck is open in the browser.
+- **Antivirus flags the exe.** One-file exes made with PyInstaller sometimes trigger false positives. You can run from source instead (below).
+
+## Run from source
+
+Needs [Python](https://www.python.org/downloads/) 3.10 or newer.
+
+1. Download this repo (**Code → Download ZIP**) and unzip it.
+2. Double-click **`Phone Deck.pyw`**. The first time, it offers to install `aiohttp`, `pynput` and `psutil`.
+
+Here, `deck.json` and `deck_key.txt` live next to the script. From a terminal, `python phone_deck.py` runs the server without the window (`--test` logs presses instead of pressing keys, `--port 8770`, `--new-key`).
+
+To build the exe yourself, double-click `build_exe.bat`; it makes `dist\PhoneDeck.exe`. Pushing a tag like `v1.1.0` to this repo builds it on GitHub Actions and publishes it as a Release.
+
+## How it works
+
+```
+ Phone (browser)                        PC (Python, aiohttp)
+ ┌──────────────────┐   WebSocket   ┌──────────────────────────────┐
+ │ deck_page.html   │ ────────────► │ phone_deck.py                │
+ │ (served by PC)   │ ◄──────────── │  ├─ pynput: keys, media, apps│
+ │ touch + vibrate  │   Wi-Fi/LAN   │  ├─ psutil / nvidia-smi /    │
+ └──────────────────┘               │  │   LibreHardwareMonitor     │
+                                    │  └─ POST /notify (hooks)     │
+                                    └──────────────────────────────┘
+```
+
+- The phone page is plain ES5 with prefixed CSS, so a 2015-era browser runs it.
+- **The phone never sees or sends actions.** It gets labels, colors and icon names, and sends `{"press": [page, button]}`. The PC looks up the action itself, so a phone can only press buttons that are already in `deck.json`.
+- Every page and WebSocket request needs the secret key, or it gets a 403. Only `POST /notify` from the PC itself skips the key.
+- Phone Deck is meant for your home network. Don't forward its port to the internet: its buttons can run commands on your PC.
+
+| file | what it is |
+|---|---|
+| `Phone Deck.pyw` | the window app (tkinter) |
+| `phone_deck.py` | the server |
+| `deck_page.html` | the phone page |
+| `deck.example.json` | the default buttons |
+| `build_exe.bat`, `icon.ico` | build the one-file exe |
+
+Never commit `deck.json`, `deck_key.txt` or `settings.txt`. They're in `.gitignore`.

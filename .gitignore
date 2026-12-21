@@ -1,0 +1,9 @@
+# private, per-PC files (never commit the key)
+deck.json
+deck_key.txt
+settings.txt
+# build output
+build/
+dist/
+*.spec
+__pycache__/

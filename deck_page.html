@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0b0d10">
+<title>Phone Deck</title>
+<!--
+  The phone side of Phone Deck. Written in plain ES5 with prefixed CSS so the
+  stock browser on an LG-H345 (Android 5.1.1) runs it. Layout is computed in JS
+  with absolute positioning, so the buttons always fill the whole screen.
+  ?demo=1 runs it inside the website demo: no WebSocket, presses go to the parent page.
+-->
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:rgba(0,0,0,0);-webkit-touch-callout:none}
+html,body{height:100%;background:#0b0d10;color:#fff;font-family:Roboto,"Helvetica Neue",Arial,sans-serif;overflow:hidden;touch-action:manipulation}
+body{background:#0b0d10;background-image:-webkit-radial-gradient(50% 0%,circle,#1a2230 0%,#0b0d10 70%);background-image:radial-gradient(circle at 50% 0%,#1a2230 0%,#0b0d10 70%)}
+svg{display:block}
+
+/* ---------- splash ---------- */
+#splash{position:fixed;left:0;top:0;right:0;bottom:0;z-index:20;text-align:center;background:#0b0d10;
+  background-image:-webkit-radial-gradient(50% 40%,circle,#1c2738 0%,#0b0d10 65%);background-image:radial-gradient(circle at 50% 40%,#1c2738 0%,#0b0d10 65%);
+  -webkit-transition:opacity .35s ease,-webkit-transform .35s ease;transition:opacity .35s ease,transform .35s ease}
+#splash.gone{opacity:0;-webkit-transform:scale(1.06);transform:scale(1.06);pointer-events:none}
+#splashInner{position:absolute;left:0;right:0;top:50%;-webkit-transform:translateY(-50%);transform:translateY(-50%)}
+#go{width:132px;height:132px;border-radius:50%;margin:0 auto 22px;position:relative;
+  background:#3d8bfd;background-image:-webkit-linear-gradient(top,#5aa2ff,#2f6fe0);background-image:linear-gradient(180deg,#5aa2ff,#2f6fe0);
+  box-shadow:0 10px 30px rgba(47,111,224,.45),inset 0 1px 0 rgba(255,255,255,.35)}
+#go svg{position:absolute;left:50%;top:50%;margin:-26px 0 0 -26px}
+#go:before{content:"";position:absolute;left:-10px;top:-10px;right:-10px;bottom:-10px;border-radius:50%;border:2px solid rgba(90,162,255,.5);
+  -webkit-animation:pulse 2s ease-out infinite;animation:pulse 2s ease-out infinite}
+@-webkit-keyframes pulse{0%{-webkit-transform:scale(.9);opacity:1}100%{-webkit-transform:scale(1.25);opacity:0}}
+@keyframes pulse{0%{transform:scale(.9);opacity:1}100%{transform:scale(1.25);opacity:0}}
+#splash h1{font-size:24px;font-weight:700;letter-spacing:.3px}
+#splash p{font-size:14px;color:#8d99a8;margin-top:6px}
+#splashStatus{display:inline-block;margin-top:18px;font-size:12px;color:#aab4c0;background:rgba(255,255,255,.06);padding:6px 12px;border-radius:20px}
+#splashStatus i{display:inline-block;width:8px;height:8px;border-radius:4px;background:#e5484d;margin-right:6px;vertical-align:0}
+#splashStatus.on i{background:#30c46c}
+
+/* ---------- grid ---------- */
+#grid{position:absolute;left:0;top:0;right:0}
+.cell{position:absolute;opacity:0;-webkit-transform:translateY(14px) scale(.96);transform:translateY(14px) scale(.96);
+  -webkit-transition:opacity .3s ease,-webkit-transform .3s cubic-bezier(.23,1,.32,1);transition:opacity .3s ease,transform .3s cubic-bezier(.23,1,.32,1)}
+.cell.in{opacity:1;-webkit-transform:none;transform:none}
+.face{position:absolute;left:0;top:0;right:0;bottom:0;border-radius:18px;overflow:hidden;
+  box-shadow:0 6px 14px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.28),inset 0 -3px 0 rgba(0,0,0,.25);
+  -webkit-transition:-webkit-transform .08s ease;transition:transform .08s ease}
+.face:after{content:"";position:absolute;left:0;top:0;right:0;bottom:0;background:#fff;opacity:0;-webkit-transition:opacity .12s;transition:opacity .12s}
+.face.down{-webkit-transform:scale(.93);transform:scale(.93)}
+.face.down:after{opacity:.18}
+.shine{position:absolute;left:0;right:0;top:0;height:50%;background:-webkit-linear-gradient(top,rgba(255,255,255,.16),rgba(255,255,255,0));background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,0))}
+.content{position:absolute;left:6px;right:6px;top:50%;text-align:center;-webkit-transform:translateY(-50%);transform:translateY(-50%)}
+.ico{margin:0 auto;opacity:.95}
+.lbl{font-weight:700;line-height:1.15;text-shadow:0 1px 2px rgba(0,0,0,.35);word-wrap:break-word;overflow:hidden}
+.row .content{text-align:left}
+.row .ico{display:inline-block;vertical-align:middle;margin:0 8px 0 4px}
+.row .lbl{display:inline-block;vertical-align:middle;max-width:65%}
+.ring{position:absolute;left:0;top:0;right:0;bottom:0;border-radius:18px;opacity:0;-webkit-transition:opacity .25s;transition:opacity .25s}
+.ok .ring{opacity:1;box-shadow:inset 0 0 0 3px #fff,0 0 18px rgba(255,255,255,.55)}
+.fail .ring{opacity:1;box-shadow:inset 0 0 0 3px #ff4d4f,0 0 18px rgba(255,77,79,.6)}
+.fail{-webkit-animation:shake .35s;animation:shake .35s}
+@-webkit-keyframes shake{20%,60%{-webkit-transform:translateX(-5px)}40%,80%{-webkit-transform:translateX(5px)}}
+@keyframes shake{20%,60%{transform:translateX(-5px)}40%,80%{transform:translateX(5px)}}
+body.off .cell.in{opacity:.45}
+
+/* ---------- stats ---------- */
+.tile{position:absolute;border-radius:18px;overflow:hidden;background:#151a21;border:1px solid #222a35;
+  box-shadow:0 6px 14px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.05)}
+.tile canvas{position:absolute;left:0;bottom:0}
+.tl{position:absolute;left:12px;top:10px;right:10px;font-size:11px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;color:#8d99a8;white-space:nowrap;overflow:hidden}
+.tv{position:absolute;left:12px;right:10px;font-weight:700;letter-spacing:-.5px;white-space:nowrap;-webkit-transition:color .4s;transition:color .4s}
+.tv small{font-size:55%;font-weight:700;opacity:.7;margin-left:2px;letter-spacing:0}
+.ts{position:absolute;left:12px;right:10px;font-size:12px;color:#aab4c0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tb{position:absolute;left:12px;right:12px;height:5px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden}
+.tb i{display:block;height:100%;border-radius:3px;-webkit-transition:width .6s ease,background .4s;transition:width .6s ease,background .4s}
+#statsMsg{position:absolute;left:20px;right:20px;top:40%;text-align:center;color:#8d99a8;font-size:15px;line-height:1.4}
+#hint{position:absolute;left:10px;right:10px;font-size:11px;color:#8d99a8;text-align:center}
+
+/* ---------- bottom bar ---------- */
+#bar{position:absolute;left:0;right:0;bottom:0;display:-webkit-box;display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;
+  padding:0 6px;background:rgba(10,12,16,.92);border-top:1px solid rgba(255,255,255,.06)}
+#dot{width:9px;height:9px;border-radius:5px;background:#e5484d;margin:0 6px 0 4px;-webkit-flex:none;flex:none;box-shadow:0 0 8px rgba(229,72,77,.7)}
+body.live #dot{background:#30c46c;box-shadow:0 0 8px rgba(48,196,108,.7)}
+#tabs{-webkit-box-flex:1;-webkit-flex:1;flex:1;white-space:nowrap;overflow-x:auto;overflow-y:hidden;text-align:center}
+.tab{display:inline-block;padding:0 14px;margin:0 2px;border-radius:14px;font-size:13px;font-weight:700;color:#8d99a8;
+  -webkit-transition:background .2s,color .2s;transition:background .2s,color .2s}
+.tab.on{background:#fff;color:#0b0d10}
+#clock{font-size:13px;font-weight:700;color:#cfd6de;padding:0 8px;-webkit-flex:none;flex:none}
+#fs{width:34px;height:30px;-webkit-flex:none;flex:none;border-radius:8px;position:relative}
+#fs svg{position:absolute;left:50%;top:50%;margin:-9px 0 0 -9px}
+body.full #fs,body.demo #fs{display:none}
+body.narrow .tab{padding:0 9px}
+body.narrow #clock{padding:0 4px}
+#fs.nudge{background:#3d8bfd}
+#toast{position:fixed;left:50%;top:10px;z-index:30;max-width:90%;-webkit-transform:translate(-50%,-80px);transform:translate(-50%,-80px);
+  background:#3a1416;border:1px solid #6b2226;color:#ffd7d8;font-size:13px;padding:9px 14px;border-radius:12px;
+  -webkit-transition:-webkit-transform .3s cubic-bezier(.23,1,.32,1);transition:transform .3s cubic-bezier(.23,1,.32,1)}
+#note{position:fixed;left:8px;right:8px;top:8px;z-index:40;padding:14px 16px 14px 62px;border-radius:18px;min-height:64px;
+  background:#16a34a;background-image:-webkit-linear-gradient(top,#22c55e,#15803d);background-image:linear-gradient(180deg,#22c55e,#15803d);
+  box-shadow:0 12px 30px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.3);
+  -webkit-transform:translateY(-140%);transform:translateY(-140%);-webkit-transition:-webkit-transform .35s cubic-bezier(.23,1,.32,1);transition:transform .35s cubic-bezier(.23,1,.32,1)}
+#note.show{-webkit-transform:none;transform:none}
+#note.attention{background:#d97706;background-image:-webkit-linear-gradient(top,#f59e0b,#b45309);background-image:linear-gradient(180deg,#f59e0b,#b45309)}
+#note.info{background:#2f6fe0;background-image:-webkit-linear-gradient(top,#5aa2ff,#2f6fe0);background-image:linear-gradient(180deg,#5aa2ff,#2f6fe0)}
+#noteIco{position:absolute;left:14px;top:50%;margin-top:-18px;width:36px;height:36px;border-radius:18px;background:rgba(255,255,255,.22)}
+#noteIco svg{position:absolute;left:8px;top:8px}
+#noteTitle{display:block;font-size:18px;font-weight:700;text-shadow:0 1px 2px rgba(0,0,0,.25)}
+#noteText{display:block;font-size:14px;opacity:.9;margin-top:2px;word-wrap:break-word}
+#pulse{position:fixed;left:0;top:0;right:0;bottom:0;z-index:35;pointer-events:none;opacity:0;background:#22c55e}
+#pulse.go{-webkit-animation:glow 1.2s ease-out;animation:glow 1.2s ease-out}
+@-webkit-keyframes glow{0%{opacity:.55}100%{opacity:0}}
+@keyframes glow{0%{opacity:.55}100%{opacity:0}}
+#toast.show{-webkit-transform:translate(-50%,0);transform:translate(-50%,0)}
+</style></head><body class="off">
+
+<div id="grid"></div>
+<div id="bar"><div id="dot"></div><div id="tabs"></div><div id="clock"></div><div id="fs"></div></div>
+<div id="toast"></div>
+<div id="pulse"></div>
+<div id="note"><div id="noteIco"></div><b id="noteTitle"></b><span id="noteText"></span></div>
+
+<div id="splash">
+  <div id="splashInner">
+    <div id="go"></div>
+    <h1>Phone Deck</h1>
+    <p id="splashHint">Tap anywhere to go fullscreen</p>
+    <div id="splashStatus"><i></i><span id="splashText">Connecting to PC&hellip;</span></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var DEMO = /[?&]demo=1/.test(location.search);
+  var key = (location.search.match(/[?&]k=([^&]+)/) || [])[1] || '';
+  var deck = { pages: [] }, deckLoaded = false, onStats = false, page = 0, ws = null, started = false, toastTimer = null, layoutTimer = null;
+  try {
+    page = parseInt(localStorage.getItem('deckPage') || '0', 10) || 0;
+    onStats = localStorage.getItem('deckStats') === '1';
+  } catch (e) {}
+
+  function $(id) { return document.getElementById(id); }
+  function hasClass(el, c) { return (' ' + el.className + ' ').indexOf(' ' + c + ' ') > -1; }
+  function addClass(el, c) { if (!hasClass(el, c)) el.className = (el.className + ' ' + c).replace(/^\s+/, ''); }
+  function delClass(el, c) { el.className = (' ' + el.className + ' ').replace(' ' + c + ' ', ' ').replace(/^\s+|\s+$/g, ''); }
+
+  // ---------------------------------------------------------------- icons (24x24 line icons)
+  var SPK = 'M11 5L6 9H2v6h4l5 4V5z';
+  var ICONS = {
+    'mic-off': 'M2 2l20 20M9 9v3a3 3 0 0 0 5.1 2.1M15 9.3V5a3 3 0 0 0-5.9-.6M17 16.9A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.1 1.2M12 19v3M8 22h8',
+    'headphones': 'M3 18v-6a9 9 0 0 1 18 0v6M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z',
+    'crop': 'M6.1 1L6 16a2 2 0 0 0 2 2h15M1 6.1L16 6a2 2 0 0 1 2 2v15',
+    'prev': 'M19 20L9 12l10-8v16zM5 19V5',
+    'play-pause': 'M4 5l8 7-8 7V5zM16 5v14M20 5v14',
+    'next': 'M5 4l10 8-10 8V4zM19 5v14',
+    'vol-down': SPK + 'M15.5 8.5a5 5 0 0 1 0 7',
+    'vol-up': SPK + 'M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14',
+    'mute': SPK + 'M23 9l-6 6M17 9l6 6',
+    'music': 'M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+    'chat': 'M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5z',
+    'youtube': 'M22.5 6.4a2.8 2.8 0 0 0-1.9-2C18.9 4 12 4 12 4s-6.9 0-8.6.5a2.8 2.8 0 0 0-1.9 2A29 29 0 0 0 1 11.8a29 29 0 0 0 .5 5.3A2.8 2.8 0 0 0 3.4 19c1.7.5 8.6.5 8.6.5s6.9 0 8.6-.5a2.8 2.8 0 0 0 1.9-2 29 29 0 0 0 .5-5.2 29 29 0 0 0-.5-5.4zM9.8 15l5.7-3.2-5.7-3.3V15z',
+    'calculator': 'M6 2h12a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM8 6h8v4H8zM8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01M16 18h.01',
+    'activity': 'M22 12h-4l-3 9L9 3l-3 9H2',
+    'monitor': 'M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8 21h8M12 17v4',
+    'sparkle': 'M12 2l2.4 7.6L22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4z',
+    'folder': 'M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z',
+    'lock': 'M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zM7 11V7a5 5 0 0 1 10 0v4',
+    'message': 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
+    'copy': 'M11 9h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2zM5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1',
+    'paste': 'M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M9 2h6v4H9z',
+    'globe': 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM2 12h20M12 2a15 15 0 0 1 4 10 15 15 0 0 1-4 10 15 15 0 0 1-4-10 15 15 0 0 1 4-10z',
+    'terminal': 'M4 17l6-6-6-6M12 19h8',
+    'keyboard': 'M4 6h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10',
+    'check': 'M20 6L9 17l-5-5',
+    'bell': 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0',
+    'bolt': 'M13 2L3 14h9l-1 8 10-12h-9l1-8z',
+    'fullscreen': 'M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3'
+  };
+  function icon(name, size, width) {
+    var d = ICONS[name] || ICONS.bolt;
+    return '<svg class="ico" width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="' +
+      (width || 2) + '" stroke-linecap="round" stroke-linejoin="round"><path d="' + d + '"/></svg>';
+  }
+
+  // ---------------------------------------------------------------- colors
+  function rgb(hex) {
+    var m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(hex || ''));
+    if (!m) return null;
+    var h = m[1];
+    if (h.length === 3) h = h.charAt(0) + h.charAt(0) + h.charAt(1) + h.charAt(1) + h.charAt(2) + h.charAt(2);
+    return [parseInt(h.substr(0, 2), 16), parseInt(h.substr(2, 2), 16), parseInt(h.substr(4, 2), 16)];
+  }
+  function mix(c, t, a) { // blend color c toward t by a
+    return 'rgb(' + Math.round(c[0] + (t[0] - c[0]) * a) + ',' + Math.round(c[1] + (t[1] - c[1]) * a) + ',' + Math.round(c[2] + (t[2] - c[2]) * a) + ')';
+  }
+  function paint(el, color) {
+    var c = rgb(color);
+    if (!c) { el.style.background = color || '#444'; return; }
+    var top = mix(c, [255, 255, 255], 0.18), bot = mix(c, [0, 0, 0], 0.28);
+    el.style.backgroundColor = mix(c, [0, 0, 0], 0);
+    el.style.backgroundImage = '-webkit-linear-gradient(top,' + top + ',' + bot + ')';
+    el.style.backgroundImage = 'linear-gradient(180deg,' + top + ',' + bot + ')';
+  }
+
+  // ---------------------------------------------------------------- layout
+  // Pick the column count whose cells are closest to square with the fewest
+  // empty slots; the last row's buttons stretch so no space is wasted.
+  function bestCols(n, W, H, gap) {
+    var best = 1, bestScore = 1e9;
+    for (var c = 1; c <= n; c++) {
+      var r = Math.ceil(n / c);
+      var cw = (W - gap * (c - 1)) / c, ch = (H - gap * (r - 1)) / r;
+      if (cw < 40 || ch < 40) continue;
+      var score = Math.abs(Math.log(cw / ch)) + (c * r - n) * 0.5;
+      if (score < bestScore) { bestScore = score; best = c; }
+    }
+    return best;
+  }
+
+  function isFull() {
+    return !!(document.fullscreenElement || document.webkitFullscreenElement || document.webkitIsFullScreen);
+  }
+
+  function render(animate) {
+    var pages = deck.pages || [];
+    if (deckLoaded && page >= pages.length) page = 0;
+    var W = window.innerWidth, Hall = window.innerHeight;
+    var barH = Hall < 380 ? 36 : 44;
+    var bar = $('bar'); bar.style.height = barH + 'px';
+    if (W < 360) addClass(document.body, 'narrow'); else delClass(document.body, 'narrow');
+
+    // tabs
+    var tabs = $('tabs'); tabs.innerHTML = '';
+    for (var i = 0; i <= pages.length; i++) (function (i) {
+      var isStats = i === pages.length;
+      var t = document.createElement('div');
+      t.className = 'tab' + ((isStats ? onStats : !onStats && i === page) ? ' on' : '');
+      t.style.lineHeight = (barH - 14) + 'px';
+      t.textContent = isStats ? 'Stats' : pages[i].name;
+      function pick(e) { if (e && e.type === 'touchstart') e.preventDefault(); if (isStats) goStats(); else go(i); }
+      t.addEventListener('touchstart', pick);
+      t.addEventListener('mousedown', pick);
+      tabs.appendChild(t);
+    })(i);
+    tabs.style.visibility = deckLoaded ? '' : 'hidden';
+
+    // grid
+    var grid = $('grid'); grid.innerHTML = '';
+    var pad = W < 400 ? 7 : 10, gap = W < 400 ? 7 : 10;
+    var gw = W - pad * 2, gh = Hall - barH - pad * 2;
+    grid.style.height = (Hall - barH) + 'px';
+    if (onStats) { statsSig = ''; renderStats(animate); return; }
+    var p = pages[page];
+    if (!p || !p.buttons || !p.buttons.length) return;
+    var n = p.buttons.length;
+    var cols = bestCols(n, gw, gh, gap), rows = Math.ceil(n / cols);
+    var ch = (gh - gap * (rows - 1)) / rows;
+    var lastCount = n - cols * (rows - 1);
+
+    for (var j = 0; j < n; j++) (function (j) {
+      var b = p.buttons[j];
+      var r = Math.floor(j / cols), c = j % cols;
+      var inRow = r === rows - 1 ? lastCount : cols;
+      var cw = (gw - gap * (inRow - 1)) / inRow;
+      var cell = document.createElement('div');
+      cell.className = 'cell';
+      cell.style.left = Math.round(pad + c * (cw + gap)) + 'px';
+      cell.style.top = Math.round(pad + r * (ch + gap)) + 'px';
+      cell.style.width = Math.round(cw) + 'px';
+      cell.style.height = Math.round(ch) + 'px';
+      cell.id = 'b' + page + '_' + j;
+
+      var face = document.createElement('div');
+      face.className = 'face';
+      paint(face, b.color);
+      var m = Math.min(cw, ch);
+      var row = ch < 78 && cw > ch * 1.6;            // short, wide cells: icon beside label
+      var isz = Math.max(20, Math.min(56, Math.round((row ? ch : m) * (row ? 0.42 : 0.34))));
+      var fsz = Math.max(11, Math.min(20, Math.round(m * 0.12)));
+      if (row) addClass(cell, 'row');
+      face.innerHTML = '<div class="shine"></div><div class="content">' + icon(b.icon, isz, isz > 40 ? 1.8 : 2.1) +
+        '<div class="lbl" style="font-size:' + fsz + 'px;margin-top:' + (row ? 0 : Math.round(m * 0.06)) + 'px"></div></div><div class="ring"></div>';
+      face.querySelector('.lbl').textContent = b.label;
+      cell.appendChild(face);
+
+      function down(e) {
+        if (e) e.preventDefault();
+        addClass(face, 'down');
+        press(page, j, cell);
+      }
+      function up() { setTimeout(function () { delClass(face, 'down'); }, 90); }
+      face.addEventListener('touchstart', down);
+      face.addEventListener('touchend', up);
+      face.addEventListener('touchcancel', up);
+      face.addEventListener('mousedown', down);
+      face.addEventListener('mouseup', up);
+      face.addEventListener('mouseleave', up);
+      grid.appendChild(cell);
+
+      if (animate) setTimeout(function () { addClass(cell, 'in'); }, 30 + j * 28);
+      else addClass(cell, 'in');
+    })(j);
+  }
+
+  function go(i) {
+    if (i === page && !onStats) return;
+    page = i; onStats = false;
+    try { localStorage.setItem('deckPage', String(i)); localStorage.setItem('deckStats', '0'); } catch (e) {}
+    sendView();
+    render(true);
+  }
+  function goStats() {
+    if (onStats) return;
+    onStats = true;
+    try { localStorage.setItem('deckStats', '1'); } catch (e) {}
+    sendView();
+    render(true);
+  }
+  // Tell the PC which tab is showing, so it only measures stats while someone is looking.
+  function sendView() {
+    var v = { view: onStats ? 'stats' : 'deck' };
+    if (DEMO) { try { parent.postMessage({ type: 'view', view: v.view }, '*'); } catch (e) {} return; }
+    if (ws && ws.readyState === 1) ws.send(JSON.stringify(v));
+  }
+
+  // ---------------------------------------------------------------- stats tab
+  var stats = null, statsSig = '', hist = {}, HIST = 40;
+  function level(v, warn, hot) { return v == null ? '#5b6573' : v >= hot ? '#e5484d' : v >= warn ? '#f5a524' : '#30c46c'; }
+  function rate(b) {
+    if (b == null) return '--';
+    if (b >= 1048576) return (b / 1048576).toFixed(b >= 10485760 ? 0 : 1) + ' MB/s';
+    if (b >= 1024) return Math.round(b / 1024) + ' KB/s';
+    return Math.round(b) + ' B/s';
+  }
+  function gb(u, t) { return (u == null ? '?' : u) + ' / ' + (t == null ? '?' : t) + ' GB'; }
+  function upFor(sec) {
+    var d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
+    return 'up ' + (d ? d + 'd ' : '') + (d || h ? h + 'h ' : '') + m + 'm';
+  }
+
+  // Turn a stats message into tiles. Each has a value 0-100 for its bar and its graph.
+  function tilesFor(st) {
+    var t = [], c = st.cpu || {}, g = st.gpu, r = st.ram, d = st.disk, n = st.net;
+    t.push({ k: 'cpu', l: 'CPU', v: c.pct, u: '%', s: (c.freq ? c.freq.toFixed(1) + ' GHz \u00b7 ' : '') + (c.cores || '?') + ' threads', p: c.pct, col: level(c.pct, 60, 85) });
+    t.push({ k: 'cput', l: 'CPU temp', v: c.temp == null ? null : Math.round(c.temp), u: '\u00b0C',
+      s: c.temp == null ? 'no sensor (see PC app)' : (c.temp_src || ''), p: c.temp, col: level(c.temp, 70, 85) });
+    if (g) {
+      t.push({ k: 'gpu', l: 'GPU', v: g.pct == null ? null : Math.round(g.pct), u: '%', s: g.name || '', p: g.pct, col: level(g.pct, 70, 90) });
+      t.push({ k: 'gput', l: 'GPU temp', v: g.temp == null ? null : Math.round(g.temp), u: '\u00b0C',
+        s: (g.power != null ? Math.round(g.power) + ' W' : '') + (g.fan != null ? (g.power != null ? ' \u00b7 ' : '') + 'fan ' + Math.round(g.fan) + '%' : ''),
+        p: g.temp, col: level(g.temp, 75, 85) });
+    }
+    if (r) t.push({ k: 'ram', l: 'RAM', v: r.pct, u: '%', s: gb(r.used, r.total), p: r.pct, col: level(r.pct, 75, 90) });
+    if (g && g.mem_total) {
+      var vp = Math.round(100 * g.mem_used / g.mem_total);
+      t.push({ k: 'vram', l: 'VRAM', v: vp, u: '%', s: gb(g.mem_used, g.mem_total), p: vp, col: level(vp, 80, 95) });
+    }
+    if (d) t.push({ k: 'disk', l: 'Disk ' + d.label, v: d.pct, u: '%', s: gb(d.used, d.total), p: d.pct, col: level(d.pct, 85, 95) });
+    if (n) {
+      t.push({ k: 'net', l: 'Network', text: '\u2193 ' + rate(n.down), s: '\u2191 ' + rate(n.up) + (st.uptime ? ' \u00b7 ' + upFor(st.uptime) : ''),
+        p: null, graph: n.down, col: '#3d8bfd' });
+    }
+    return t;
+  }
+
+  function renderStats(animate) {
+    var grid = $('grid'); grid.innerHTML = '';
+    if (!stats || stats.error) {
+      grid.innerHTML = '<div id="statsMsg"></div>';
+      $('statsMsg').textContent = stats ? stats.error : (DEMO || hasClass(document.body, 'live') ? 'Reading the PC\u2026' : 'Not connected to the PC');
+      statsSig = '';
+      return;
+    }
+    var tiles = tilesFor(stats), W = window.innerWidth, H = parseInt(grid.style.height, 10);
+    var pad = W < 400 ? 7 : 10, gap = W < 400 ? 7 : 10, hintH = stats.hint ? 16 : 0;
+    var gw = W - pad * 2, gh = H - pad * 2 - hintH, n = tiles.length;
+    var cols = bestCols(n, gw, gh, gap), rows = Math.ceil(n / cols), ch = (gh - gap * (rows - 1)) / rows;
+    var lastCount = n - cols * (rows - 1);
+    var sig = [];
+    for (var j = 0; j < n; j++) (function (j) {
+      var tl = tiles[j], r = Math.floor(j / cols), c = j % cols, inRow = r === rows - 1 ? lastCount : cols;
+      var cw = (gw - gap * (inRow - 1)) / inRow, w = Math.round(cw), h = Math.round(ch);
+      var el = document.createElement('div');
+      el.className = 'cell tile';
+      el.style.left = Math.round(pad + c * (cw + gap)) + 'px';
+      el.style.top = Math.round(pad + r * (ch + gap)) + 'px';
+      el.style.width = w + 'px'; el.style.height = h + 'px';
+      var vs = Math.max(20, Math.min(46, Math.round(Math.min(w * 0.22, h * 0.3))));
+      if (tl.text) vs = Math.max(18, Math.round(Math.min(vs * 0.72, w * 0.11)));
+      var hasBar = tl.p !== null || tl.k === 'cput' || tl.k === 'gput';
+      var dpr = window.devicePixelRatio || 1, gH = Math.round(h * 0.36);
+      el.innerHTML = '<canvas width="' + Math.round(w * dpr) + '" height="' + Math.round(gH * dpr) + '" style="width:' + w + 'px;height:' + gH + 'px;bottom:' + (hasBar ? 22 : 0) + 'px"></canvas>' +
+        '<div class="tl"></div><div class="tv" style="font-size:' + vs + 'px;top:' + Math.round(h * 0.2 + 10) + 'px"></div>' +
+        '<div class="ts" style="top:' + Math.round(h * 0.2 + 16 + vs) + 'px"></div>' +
+        (hasBar ? '<div class="tb" style="bottom:10px"><i></i></div>' : '');
+      el.querySelector('.tl').textContent = tl.l;
+      el.id = 'st_' + tl.k;
+      grid.appendChild(el);
+      sig.push(tl.k);
+      if (animate) setTimeout(function () { addClass(el, 'in'); }, 30 + j * 28); else addClass(el, 'in');
+    })(j);
+    if (stats.hint) {
+      var hn = document.createElement('div'); hn.id = 'hint'; hn.style.bottom = '4px';
+      hn.textContent = stats.hint; grid.appendChild(hn);
+    }
+    statsSig = sig.join(',') + (stats.hint ? '+h' : '');
+    fillStats(tiles);
+  }
+
+  function fillStats(tiles) {
+    for (var j = 0; j < tiles.length; j++) {
+      var tl = tiles[j], el = $('st_' + tl.k); if (!el) continue;
+      var tv = el.querySelector('.tv');
+      if (tl.text) tv.textContent = tl.text;
+      else tv.innerHTML = (tl.v == null ? '--' : tl.v) + '<small>' + (tl.v == null ? '' : tl.u) + '</small>';
+      tv.style.color = tl.k === 'net' ? '#fff' : tl.v == null ? '#5b6573' : '#fff';
+      el.querySelector('.ts').textContent = tl.s || '';
+      var bar = el.querySelector('.tb i');
+      if (bar) { bar.style.width = Math.max(0, Math.min(100, tl.p || 0)) + '%'; bar.style.background = tl.col; }
+      drawGraph(el.querySelector('canvas'), hist[tl.k] || [], tl.col, tl.k === 'net');
+    }
+  }
+
+  function drawGraph(cv, pts, col, auto) {
+    if (!cv || !cv.getContext || pts.length < 2) return;
+    var x = cv.getContext('2d'), w = cv.width, h = cv.height, max = 100, i;
+    if (auto) { max = 1; for (i = 0; i < pts.length; i++) if (pts[i] > max) max = pts[i]; max *= 1.15; }
+    x.clearRect(0, 0, w, h);
+    x.beginPath();
+    for (i = 0; i < pts.length; i++) {
+      var px = w * i / (HIST - 1) + w * (HIST - pts.length) / (HIST - 1);
+      var py = h - (h * 0.85) * Math.max(0, Math.min(1, (pts[i] || 0) / max)) - 2;
+      if (i === 0) x.moveTo(px, py); else x.lineTo(px, py);
+    }
+    x.lineWidth = 2 * (window.devicePixelRatio || 1); x.strokeStyle = col; x.globalAlpha = 0.9; x.stroke();
+    x.lineTo(w, h); x.lineTo(w * (HIST - pts.length) / (HIST - 1), h); x.closePath();
+    x.globalAlpha = 0.16; x.fillStyle = col; x.fill(); x.globalAlpha = 1;
+  }
+
+  function gotStats(st) {
+    stats = st;
+    if (st.error) { if (onStats) renderStats(false); return; }
+    var tiles = tilesFor(st);
+    for (var j = 0; j < tiles.length; j++) {
+      var tl = tiles[j], v = tl.graph != null ? tl.graph : tl.p;
+      (hist[tl.k] = hist[tl.k] || []).push(v == null ? 0 : v);
+      if (hist[tl.k].length > HIST) hist[tl.k].shift();
+    }
+    if (!onStats) return;
+    var sig = [];
+    for (j = 0; j < tiles.length; j++) sig.push(tiles[j].k);
+    if (sig.join(',') + (st.hint ? '+h' : '') !== statsSig) renderStats(false);
+    else fillStats(tiles);
+  }
+
+  // ---------------------------------------------------------------- feedback
+  function toast(t) {
+    var el = $('toast'); el.textContent = t; addClass(el, 'show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { delClass(el, 'show'); }, 3500);
+  }
+  function flash(pair, cls) {
+    var el = $('b' + pair[0] + '_' + pair[1]); if (!el) return;
+    delClass(el, 'ok'); delClass(el, 'fail');
+    void el.offsetWidth;
+    addClass(el, cls);
+    setTimeout(function () { delClass(el, cls); }, cls === 'fail' ? 700 : 320);
+  }
+
+  // ---------------------------------------------------------------- haptics
+  // You can tell what happened without looking: one short tap = it worked,
+  // a rough double buzz = it failed. Notifications get longer patterns.
+  var BUZZ = {
+    ok: 35,
+    fail: [90, 60, 90],
+    done: [150, 90, 150, 90, 450],
+    attention: [400, 200, 400],
+    info: [200]
+  };
+  function buzz(name) {
+    if (!navigator.vibrate) return;
+    try { navigator.vibrate(BUZZ[name] || BUZZ.info); } catch (e) {}
+  }
+
+  var noteTimer = null;
+  function notify(n) {
+    var kind = BUZZ[n.kind] && n.kind !== 'ok' && n.kind !== 'fail' ? n.kind : 'info';
+    var el = $('note'), pulse = $('pulse');
+    el.className = kind;
+    $('noteIco').innerHTML = icon(kind === 'done' ? 'check' : 'bell', 20, 2.6);
+    $('noteTitle').textContent = n.title || 'Phone Deck';
+    $('noteText').textContent = n.text || '';
+    $('noteText').style.display = n.text ? '' : 'none';
+    void el.offsetWidth;
+    addClass(el, 'show');
+    pulse.style.background = kind === 'done' ? '#22c55e' : kind === 'attention' ? '#f59e0b' : '#3d8bfd';
+    delClass(pulse, 'go'); void pulse.offsetWidth; addClass(pulse, 'go');
+    buzz(kind);
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(hideNote, 12000);
+  }
+  function hideNote() { delClass($('note'), 'show'); }
+
+  function press(pi, bi) {
+    if (DEMO) { try { parent.postMessage({ type: 'press', press: [pi, bi] }, '*'); } catch (e) {} return; }
+    if (ws && ws.readyState === 1) ws.send(JSON.stringify({ press: [pi, bi] }));
+    else { buzz('fail'); toast('Not connected to the PC. Is Phone Deck running?'); }
+  }
+
+  function handle(d) {
+    if (d.deck) { deck = d.deck; deckLoaded = true; render(started); updateSplash(); }
+    if (d.stats) gotStats(d.stats);
+    if (d.error && !d.fail) toast(d.error);
+    if (d.ok) { flash(d.ok, 'ok'); buzz('ok'); }
+    if (d.notify) notify(d.notify);
+    if (d.fail) { flash(d.fail, 'fail'); buzz('fail'); toast('PC error: ' + (d.error || 'failed')); }
+  }
+
+  // ---------------------------------------------------------------- connection
+  function setLive(on) {
+    if (on) { addClass(document.body, 'live'); delClass(document.body, 'off'); }
+    else { delClass(document.body, 'live'); addClass(document.body, 'off'); }
+    updateSplash();
+  }
+  function updateSplash() {
+    var live = hasClass(document.body, 'live'), n = 0, pages = deck.pages || [];
+    for (var i = 0; i < pages.length; i++) n += (pages[i].buttons || []).length;
+    var st = $('splashStatus');
+    if (live) addClass(st, 'on'); else delClass(st, 'on');
+    $('splashText').textContent = DEMO ? 'Demo mode' : live ? ('Connected \u00b7 ' + n + ' buttons') : 'Connecting to PC\u2026';
+  }
+
+  function connect() {
+    if (DEMO) return;
+    try { ws = new WebSocket('ws://' + location.host + '/ws?k=' + key); }
+    catch (e) { setTimeout(connect, 2000); return; }
+    ws.onopen = function () { setLive(true); sendView(); };
+    ws.onclose = function () { setLive(false); setTimeout(connect, 1500); };
+    ws.onerror = function () { try { ws.close(); } catch (e) {} };
+    ws.onmessage = function (ev) { var d; try { d = JSON.parse(ev.data); } catch (e) { return; } handle(d); };
+  }
+
+  // ---------------------------------------------------------------- fullscreen
+  function enterFull() {
+    if (DEMO) return;
+    var el = document.documentElement;
+    var f = el.requestFullscreen || el.webkitRequestFullscreen || el.webkitRequestFullScreen;
+    try { if (f) f.call(el); } catch (e) {}
+  }
+  function onFullChange() {
+    if (isFull()) addClass(document.body, 'full'); else delClass(document.body, 'full');
+    scheduleLayout();
+  }
+  document.addEventListener('fullscreenchange', onFullChange);
+  document.addEventListener('webkitfullscreenchange', onFullChange);
+
+  function start(e) {
+    if (e) e.preventDefault();
+    if (started) return;
+    started = true;
+    enterFull();
+    addClass($('splash'), 'gone');
+    setTimeout(function () { $('splash').style.display = 'none'; }, 400);
+    // wait a moment for the browser to finish resizing into fullscreen
+    setTimeout(function () { render(true); }, 180);
+  }
+
+  function scheduleLayout() {
+    clearTimeout(layoutTimer);
+    layoutTimer = setTimeout(function () { render(false); }, 120);
+  }
+
+  // ---------------------------------------------------------------- clock
+  function tick() {
+    var d = new Date(), h = d.getHours(), m = d.getMinutes();
+    $('clock').textContent = ((h % 12) || 12) + ':' + (m < 10 ? '0' : '') + m;
+  }
+
+  // ---------------------------------------------------------------- boot
+  $('go').innerHTML = icon('fullscreen', 52, 2.2);
+  $('fs').innerHTML = icon('fullscreen', 18, 2.2);
+  $('fs').addEventListener('click', enterFull);
+  $('note').addEventListener('touchstart', function (e) { e.preventDefault(); hideNote(); });
+  $('note').addEventListener('click', hideNote);
+  $('splash').addEventListener('touchstart', start);
+  $('splash').addEventListener('click', start);
+  if (DEMO) addClass(document.body, 'demo');
+  if (DEMO) $('splashHint').textContent = 'Tap anywhere to start';
+  window.addEventListener('resize', scheduleLayout);
+  window.addEventListener('orientationchange', scheduleLayout);
+  tick(); setInterval(tick, 10000);
+
+  if (DEMO) {
+    setLive(true);
+    window.addEventListener('message', function (ev) {
+      var d = ev.data || {};
+      if (d.type === 'deck' || d.type === 'result' || d.type === 'notify' || d.type === 'stats') handle(d);
+    });
+    try { parent.postMessage({ type: 'ready' }, '*'); } catch (e) {}
+  }
+  render(false);
+  connect();
+})();
+</script>
+</body></html>
